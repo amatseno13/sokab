@@ -8,6 +8,8 @@ session_start();
 require_once __DIR__ . '/../../includes/check_session.php';
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/ro_berlaku.php';
+require_once __DIR__ . '/../../includes/iku_tahun.php';
+require_once __DIR__ . '/../../includes/kunci.php';
 require_once __DIR__ . '/../../includes/docx_dokumen_sumber.php';   // dsParsePoin(): aturan poin/subjudul yang sama dengan dokumen
 requireLogin();
 
@@ -27,9 +29,7 @@ $periode = $stmt->fetch(PDO::FETCH_ASSOC);
 if (!$periode) { header('Location: index.php'); exit; }
 
 // Load IKU master
-$stmt = $db->prepare("SELECT * FROM ck_iku_master WHERE kode = ?");
-$stmt->execute([$kode]);
-$master = $stmt->fetch(PDO::FETCH_ASSOC);
+$master = ikuBaris($db, (int)$periode['tahun'], $kode);   // IKU mengikuti PK tahun periode ini
 if (!$master) { header('Location: index.php'); exit; }
 
 // Load entry (jika sudah ada)
@@ -37,12 +37,17 @@ $stmt = $db->prepare("SELECT * FROM ck_entry_iku WHERE periode_id = ? AND iku_ko
 $stmt->execute([$periode_id, $kode]);
 $entry = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
+// Kunci admin: 'periode' | 'iku' | null. Non-admin pada entri terkunci hanya boleh melihat dan membuat dokumen.
+$kunci       = kunciPeriksa($db, $periode_id, $kode);
+$admin       = isAdmin();
+$kunci_penuh = $kunci && !$admin;
+
 // Isian awal dari Target PK Triwulanan (Perencanaan): hanya mengisi yang masih kosong, belum tersimpan sampai klik Simpan.
 $dari_pk = false;
 try {
     $stmt = $db->prepare("SELECT * FROM ck_pk_target WHERE tahun = ? AND iku_kode = ? AND triwulan = ?");
     $stmt->execute([(int)$periode['tahun'], $kode, $periode['triwulan']]);
-    if ($pk = $stmt->fetch(PDO::FETCH_ASSOC)) {
+    if (!$kunci_penuh && ($pk = $stmt->fetch(PDO::FETCH_ASSOC))) {
         $n = array_search($periode['triwulan'], ['I','II','III','IV'], true) + 1;
         $kosong = fn($k) => !isset($entry[$k]) || trim((string)$entry[$k]) === '';
         $isi = $master['jenis_satuan'] === '%'
@@ -270,6 +275,16 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
 .btn-foto{background:var(--paper);border:1.5px dashed #cbd0d8;border-radius:var(--radius-sm);padding:.4rem .7rem;font-size:.76rem;color:var(--ink-soft);cursor:pointer;font-family:inherit;font-weight:600;transition:.15s}
 .btn-foto:hover{border-color:var(--brand);color:var(--brand-dark);background:var(--brand-tint)}
 
+/* ── Kunci admin ── */
+.kunci-bar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;padding:.55rem 2rem;font-size:.82rem;background:var(--info-tint);color:#2b4a86;border-bottom:1px solid var(--info-line)}
+.kunci-bar.aktif{background:#fff7e6;color:#8a5a12;border-bottom-color:#f3dcae}
+.btn-kunci{border:0;border-radius:.5rem;padding:.4rem .85rem;font-weight:600;font-size:.8rem;background:#fff;color:#92400e;box-shadow:inset 0 0 0 1px #fcd34d;cursor:pointer;font-family:inherit}
+.btn-kunci:hover{background:#fffbeb}
+body.terkunci .btn-foto, body.terkunci .foto-baris .hapus, body.terkunci .btn-ikss, body.terkunci .btn-simpan,
+body.terkunci [onclick*="tambahNode"], body.terkunci [onclick*="hapusNode"], body.terkunci [onclick*="pilihFoto"]{display:none !important}
+body.terkunci .tab-panel input, body.terkunci .tab-panel textarea, body.terkunci .tab-panel select{background:#f3f4f6;color:#6b7280;cursor:not-allowed}
+body.terkunci .save-status{color:#92400e}
+
 /* ── Langkah bertahap ── */
 .stepper{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.6rem;margin-bottom:.8rem}
 .stepper .tab-nav-btn{display:flex;align-items:center;gap:.7rem;text-align:left;border-radius:var(--radius);padding:.7rem .9rem;white-space:normal}
@@ -303,13 +318,27 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
 @media(max-width:700px){.main{padding:1rem}.topbar{padding:.7rem 1rem}.tw-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
-<body>
+<body class="<?= $kunci_penuh ? 'terkunci' : '' ?>">
 
 <div class="topbar">
     <button class="back-btn" onclick="history.back()">← Kembali</button>
     <h1>Entry Capaian Kinerja</h1>
     <span class="tw-badge">TW <?= $tw ?> / <?= $periode['tahun'] ?></span>
 </div>
+
+<?php if ($kunci || $admin): ?>
+<div class="kunci-bar <?= $kunci ? 'aktif' : '' ?>">
+    <?php if ($kunci): ?>
+        <span>🔒 <?= $kunci === 'periode' ? 'Triwulan ini' : 'IKU ini' ?> <b>dikunci admin</b>.
+        <?= $admin ? 'Sebagai admin Anda tetap bisa mengubah.' : 'Data hanya bisa dilihat; hubungi admin untuk membuka kunci.' ?></span>
+        <?php if ($admin && $kunci === 'iku'): ?><button type="button" class="btn-kunci" onclick="kunciEntri(false)">🔓 Buka kunci IKU ini</button><?php endif; ?>
+        <?php if ($admin && $kunci === 'periode'): ?><span style="opacity:.8">(kunci seluruh triwulan diatur dari halaman daftar IKU)</span><?php endif; ?>
+    <?php else: ?>
+        <span>Admin: kunci IKU ini supaya pengguna lain tidak bisa mengubahnya.</span>
+        <button type="button" class="btn-kunci" onclick="kunciEntri(true)">🔒 Kunci IKU ini</button>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
 
 <div class="main">
 
@@ -422,7 +451,7 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
         <div class="form-row" style="margin-top:1rem">
             <div class="form-group">
                 <label>Daftar yang dihitung (n / X) — TW <?= $tw ?></label>
-                <textarea id="daftar_x" rows="4" placeholder="Satu baris satu judul publikasi/laporan. Contoh:&#10;Publikasi Statistik Ketenagakerjaan Kota Bima 2025" oninput="markDirty()"><?= val($entry, 'daftar_x') ?></textarea>
+                <textarea id="daftar_x" rows="4" placeholder="Satu baris satu judul publikasi/laporan. Contoh:&#10;Publikasi Statistik Ketenagakerjaan 2025" oninput="markDirty()"><?= val($entry, 'daftar_x') ?></textarea>
             </div>
             <div class="form-group">
                 <label>Daftar seluruhnya (N / Y) — TW <?= $tw ?></label>
@@ -658,10 +687,12 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
         // Kunci narasi harus unik per IKU: ck_entry_ro unik di (periode, ro_master_id) TANPA iku_kode, jadi
         // "-nomor poin" saja bertabrakan antar IKU (IKU lain menimpa / baris milik IKU lain tak terbaca).
         // Kunci baru = -(urutan IKU*1000 + nomor poin); kunci lama (-nomor poin) hanya dibaca sebagai cadangan.
-        $kunci_iku = (int)$master['row_order'] * 1000;
+        // Kunci memakai urutan IKU pada tahun periode yang menyimpan datanya (bisa tahun sebelumnya untuk TW I)
+        $urutan_sblm = (int)(ikuBaris($db, (int)$periode_sblm['tahun'], $kode)['row_order'] ?? $master['row_order']);
+        $kunci_iku = $urutan_sblm * 1000;
         // Progres pelaksanaan TL (%): satu angka per IKU, disimpan di ck_entry_ro (periode TW lalu) dengan kunci -(900000+row_order)
         // — di luar rentang kunci narasi poin (-(row_order*1000+poin)), jadi tak perlu migrasi tabel.
-        $kunci_progres = -(900000 + (int)$master['row_order']);
+        $kunci_progres = -(900000 + $urutan_sblm);
         $stmt = $db->prepare("SELECT progres FROM ck_entry_ro WHERE periode_id = ? AND ro_master_id = ?");
         $stmt->execute([$periode_sblm['id'], $kunci_progres]);
         $pg = $stmt->fetchColumn();
@@ -726,6 +757,7 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
 
 <div class="toast" id="toast"></div>
 
+<script src="../../assets/js/pratinjau.js"></script>
 <script src="../../assets/js/konfirmasi.js?v=<?= filemtime(__DIR__ . '/../../assets/js/konfirmasi.js') ?>"></script>
 <script>
 const API        = '../../api/capaian_api.php';
@@ -737,9 +769,11 @@ const LABEL_DOKSUM_SBLM  = <?= $periode_sblm ? json_encode('Generate Dokumen Sum
 const IKU_KODE  = <?= json_encode($kode) ?>;
 const JENIS_SAT = <?= json_encode($master['jenis_satuan']) ?>;
 
+const KUNCI_PENUH = <?= json_encode($kunci_penuh) ?>;
 let isDirty = false;
 
 function markDirty() {
+    if (KUNCI_PENUH) return;
     if (!isDirty) {
         isDirty = true;
         setStatus('saving', '✏️ Ada perubahan belum tersimpan...');
@@ -764,6 +798,7 @@ function hitungCapaian(twIdx) {
 }
 
 async function simpanSemua() {
+    if (KUNCI_PENUH) return;
     const btn = document.getElementById('btn-simpan');
     btn.disabled = true;
     setStatus('saving', '⏳ Menyimpan...');
@@ -1060,11 +1095,7 @@ async function generateDokumenSumber(periodeId, btnId, statusId, jenis = '') {
         const disp = res.headers.get('Content-Disposition') || '';
         const nama = (disp.match(/filename="(.+?)"/) || [])[1] || `Bukti_${jenis ? 'Solusi_Kendala' : 'Dokumen_Sumber'}_${IKU_KODE}.${format === 'pdf' ? 'pdf' : 'docx'}`;
 
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = nama;
-        document.body.appendChild(a); a.click(); a.remove();
-        URL.revokeObjectURL(url);
+        await berkasSelesai(blob, nama);   // pratinjau dulu, unduh dari jendela pratinjau
 
         let extra = '';
         try {
@@ -1083,6 +1114,14 @@ async function generateDokumenSumber(periodeId, btnId, statusId, jenis = '') {
     }
 }
 
+// Klik nama foto/PDF → tampil di jendela pratinjau pada halaman ini (tutup dengan Esc / klik luar), bukan tab baru
+document.addEventListener('click', e => {
+    const a = e.target.closest('.foto-baris a');
+    if (!a || typeof lihatBerkas !== 'function') return;
+    e.preventDefault();
+    lihatBerkas(a.getAttribute('href'), a.textContent.trim());
+});
+
 // ── Bukti Foto RO ──────────────────────────────────────
 // Galeri diberi id gabungan periode+RO supaya Bagian 3 (periode aktif) dan
 // Bagian 4 (periode sebelumnya) tidak saling menimpa walau RO-nya sama.
@@ -1091,7 +1130,7 @@ function renderGaleriFoto(periodeId, roId, daftar) {
     if (!el) return;
     el.innerHTML = (daftar || []).map(f => `
         <div class="foto-baris" data-foto-id="${f.id}" data-pdf="${/\.pdf$/i.test(f.file_path) ? 1 : 0}">
-            <a href="../../${f.file_path}" target="_blank" title="${esc(f.original_name || '')}">${esc(f.original_name || f.file_path.split('/').pop())}</a>
+            <a href="../../${f.file_path}" title="${esc(f.original_name || '')}">${esc(f.original_name || f.file_path.split('/').pop())}</a>
             <button class="hapus" title="Hapus" onclick="hapusFoto(${f.id}, ${roId}, ${periodeId})">✕</button>
         </div>`).join('');
 }
@@ -1311,7 +1350,7 @@ async function unggahFoto(inputEl) {
             placeholder.dataset.fotoId = r.id;
             placeholder.classList.remove('uploading');
             const a = placeholder.querySelector('a');
-            a.href = `../../${r.file_path}`; a.target = '_blank'; a.textContent = file.name;
+            a.href = `../../${r.file_path}`; a.textContent = file.name;
             placeholder.insertAdjacentHTML('beforeend', `<button class="hapus" title="Hapus" onclick="hapusFoto(${r.id}, ${roId}, ${periodeId})">✕</button>`);
             berhasil++;
         } catch (e) {
@@ -1340,8 +1379,25 @@ async function hapusFoto(fotoId, roId, periodeId) {
     }
 }
 
+async function kunciEntri(kunci) {
+    try {
+        const r = await fetch(`${API}?action=kunci_set`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({periode_id: PERIODE_ID, iku_kode: IKU_KODE, kunci})}).then(r => r.json());
+        if (!r.success) throw new Error(r.message);
+        isDirty = false; location.reload();
+    } catch (e) { showToast('Gagal: ' + e.message, false); }
+}
+
 // Init capaian display
 document.addEventListener('DOMContentLoaded', () => {
+    if (KUNCI_PENUH) {
+        document.querySelectorAll('.tab-panel input, .tab-panel textarea, .tab-panel select').forEach(el => { el.readOnly = true; if (el.tagName === 'SELECT' || el.type === 'file') el.disabled = true; });
+        setStatus('', '🔒 Dikunci admin — hanya bisa dilihat');
+        document.getElementById('btn-simpan').disabled = true;
+        // isian yang dibuat belakangan oleh JS (uraian kegiatan, dsb.) ikut dikunci
+        new MutationObserver(() => document.querySelectorAll('.tab-panel input:not([readonly]), .tab-panel textarea:not([readonly])').forEach(el => { if (el.type !== 'file') el.readOnly = true; }))
+            .observe(document.body, {childList: true, subtree: true});
+    }
     <?php if ($dari_pk): ?>markDirty(); showToast('Terisi otomatis dari Target PK — periksa lalu klik Simpan Data', true, 6000);<?php endif; ?>
     for (let i = 1; i <= 4; i++) hitungCapaian(i);
     muatSemuaFoto();
@@ -1422,7 +1478,7 @@ function pasangLangkah() {
 document.addEventListener('DOMContentLoaded', pasangLangkah);
 
 async function simpanPK() {
-    const body = {kode: IKU_KODE};
+    const body = {kode: IKU_KODE, tahun: <?= (int)$periode['tahun'] ?>};
     document.querySelectorAll('#pk-box [id^="pk_"]').forEach(el => body[el.id.slice(3)] = el.value);
     try {
         const r = await fetch(`${API}?action=save_master`, {

@@ -20,6 +20,7 @@ if (!$cli) {
     header('Content-Type: text/plain; charset=utf-8');
 }
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/iku_tahun.php';
 
 $opt = [];
 foreach ($cli ? array_slice($argv ?? [], 1) : [] as $a) if (preg_match('/^--(\w+)(?:=(.*))?$/', $a, $m)) $opt[$m[1]] = $m[2] ?? '1';
@@ -32,7 +33,7 @@ $db = getDBConnection();
 $undo = [];
 echo $jalankan ? "=== ISI SUNGGUHAN ===\n" : "=== SIMULASI (tidak ada yang diubah; tambahkan ?jalankan=1) ===\n";
 
-$iku = $db->query("SELECT kode, row_order FROM ck_iku_master ORDER BY row_order")->fetchAll(PDO::FETCH_ASSOC);
+$iku = ikuDaftar($db, $tahun);
 $cari = $db->prepare("SELECT id, progres FROM ck_entry_ro WHERE periode_id = ? AND ro_master_id = ?");
 $ubah = $db->prepare("UPDATE ck_entry_ro SET progres = 1 WHERE id = ?");
 $baru = $db->prepare("INSERT INTO ck_entry_ro (periode_id, ro_master_id, iku_kode, progres) VALUES (?, ?, ?, 1)");

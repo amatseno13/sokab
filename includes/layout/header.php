@@ -4,7 +4,7 @@
             <div class="logo"><img src="assets/images/logo-bps.png" alt="BPS" style="width:100%;height:100%;object-fit:contain;"></div>
             <div class="logo-text">
                 <h1>SOKAB</h1>
-                <p>SAKIP Online BPS Kota Bima</p>
+                <p>SAKIP Online <?= htmlspecialchars(SATKER_NAMA) ?></p>
             </div>
         </div>
         <div class="user-section">

@@ -16,6 +16,7 @@ ini_set('display_errors', '0');   // notice/warning tercetak ke isi PDF/DOCX/XLS
 require_once __DIR__ . '/../includes/check_session.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/xlsx_kertas_kerja.php';
+require_once __DIR__ . '/../includes/iku_tahun.php';
 
 define('SOKAB_TOOLS', realpath(__DIR__ . '/../tools/notula'));
 define('SOKAB_TMP',   SOKAB_TOOLS . '/tmp');
@@ -68,7 +69,7 @@ function ambilData(PDO $db, int $periode_id): array {
                    e.realisasi_tw1, e.realisasi_tw2, e.realisasi_tw3, e.realisasi_tw4,
                    e.kendala, e.solusi, e.rtl, e.pic, e.batas_waktu,
                    e.link_bukti, e.link_tl
-            FROM ck_iku_master m
+            FROM " . ikuSumber($db, tahunPeriode($db, $periode_id)) . " m
             LEFT JOIN ck_entry_iku e ON e.iku_kode = m.kode AND e.periode_id = :pid
             WHERE m.jenis_iku = 'IKU'
             ORDER BY m.row_order";
@@ -133,7 +134,7 @@ function ambilSatker(PDO $db, int $periode_id): array {
     } catch (PDOException $e) {
         // tabel opsional — abaikan
     }
-    return ['satker' => 'BPS Kota Bima', 'nilai_sakip' => ''];
+    return ['satker' => SATKER_NAMA, 'nilai_sakip' => ''];
 }
 
 // ══════════════════════════════════════════════════════════

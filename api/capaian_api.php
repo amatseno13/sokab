@@ -8,6 +8,8 @@ session_start();
 require_once __DIR__ . '/../includes/check_session.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/ro_berlaku.php';
+require_once __DIR__ . '/../includes/iku_tahun.php';
+require_once __DIR__ . '/../includes/kunci.php';
 requireLogin();
 
 header('Content-Type: application/json; charset=utf-8');
@@ -34,6 +36,14 @@ function body(): array {
     return $raw ? (json_decode($raw, true) ?? []) : [];
 }
 
+/** Kode IKU pemilik sebuah foto: dari iku_kode bila ada, selain itu dari RO-nya (id positif). */
+function kunciKodeFoto(PDO $db, int $ro_master_id, string $iku_kode): string {
+    if ($iku_kode !== '' || $ro_master_id <= 0) return $iku_kode;
+    $st = $db->prepare("SELECT iku_kode FROM ck_ro_master WHERE id = ?");
+    $st->execute([$ro_master_id]);
+    return (string)$st->fetchColumn();
+}
+
 function user_id(): ?int {
     return isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null;
 }
@@ -45,6 +55,7 @@ switch ($act) {
     case 'list_iku':
         $periode_id = (int)($_GET['periode_id'] ?? 0);
         if (!$periode_id) json_err('periode_id required');
+        $src = ikuSumber($db, tahunPeriode($db, $periode_id));
 
         $sql = "
             SELECT
@@ -63,7 +74,7 @@ switch ($act) {
                     WHEN (e.kendala IS NOT NULL AND e.kendala != '') THEN 'sebagian'
                     ELSE 'kosong'
                 END AS status_isi
-            FROM ck_iku_master m
+            FROM {$src} m
             LEFT JOIN ck_entry_iku e ON e.iku_kode = m.kode AND e.periode_id = :pid
             LEFT JOIN users u ON u.id = e.updated_by
             ORDER BY m.row_order
@@ -71,7 +82,30 @@ switch ($act) {
         $stmt = $db->prepare($sql);
         $stmt->execute([':pid' => $periode_id]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        json_ok(['data' => $rows]);
+        $kp = false; $ki = [];
+        try {
+            $k = $db->prepare("SELECT iku_kode FROM ck_kunci WHERE periode_id = ?");
+            $k->execute([$periode_id]);
+            foreach ($k->fetchAll(PDO::FETCH_COLUMN) as $c) { if ($c === '') $kp = true; else $ki[$c] = true; }
+        } catch (PDOException $e) { /* sql/ck_kunci.sql belum dijalankan */ }
+        foreach ($rows as &$r) $r['terkunci'] = ($kp || isset($ki[$r['kode']])) ? ($kp ? 'periode' : 'iku') : null;
+        unset($r);
+        json_ok(['data' => $rows, 'kunci_periode' => $kp, 'admin' => isAdmin()]);
+
+    // ── POST (admin): kunci / buka kunci satu periode (iku_kode kosong) atau satu IKU ──
+    case 'kunci_set':
+        if (!isAdmin()) { http_response_code(403); json_err('Hanya admin yang dapat mengunci entri.'); }
+        $b = body();
+        $periode_id = (int)($b['periode_id'] ?? 0);
+        $kode = trim((string)($b['iku_kode'] ?? ''));
+        if (!$periode_id) json_err('periode_id required');
+        if ($kode !== '' && !ikuBaris($db, tahunPeriode($db, $periode_id), $kode)) json_err('IKU tidak ditemukan');
+        if (!empty($b['kunci'])) {
+            $db->prepare("INSERT IGNORE INTO ck_kunci (periode_id, iku_kode, dikunci_oleh) VALUES (?,?,?)")->execute([$periode_id, $kode, user_id()]);
+        } else {
+            $db->prepare("DELETE FROM ck_kunci WHERE periode_id = ? AND iku_kode = ?")->execute([$periode_id, $kode]);
+        }
+        json_ok(['message' => !empty($b['kunci']) ? 'Terkunci' : 'Kunci dibuka']);
 
     // ── GET: data lengkap satu IKU ──
     case 'get_iku':
@@ -80,9 +114,7 @@ switch ($act) {
         if (!$periode_id || !$kode) json_err('periode_id + kode required');
 
         // IKU master
-        $stmt = $db->prepare("SELECT * FROM ck_iku_master WHERE kode = ?");
-        $stmt->execute([$kode]);
-        $master = $stmt->fetch(PDO::FETCH_ASSOC);
+        $master = ikuBaris($db, tahunPeriode($db, $periode_id), $kode);
         if (!$master) json_err('IKU tidak ditemukan');
 
         // Entry data
@@ -112,10 +144,9 @@ switch ($act) {
         if (!$periode_id || !$kode) json_err('periode_id + iku_kode required');
 
         // Cek master ada
-        $stmt = $db->prepare("SELECT jenis_satuan FROM ck_iku_master WHERE kode = ?");
-        $stmt->execute([$kode]);
-        $master = $stmt->fetch(PDO::FETCH_ASSOC);
+        $master = ikuBaris($db, tahunPeriode($db, $periode_id), $kode);
         if (!$master) json_err('IKU tidak ditemukan');
+        kunciTolak($db, $periode_id, $kode);
 
         $uid = user_id();
 
@@ -165,10 +196,11 @@ switch ($act) {
     // Berlaku untuk semua periode: master IKU hanya satu baris per kode.
     case 'save_master':
         $b = body();
-        $kode = $b['kode'] ?? '';
-        $st = $db->prepare("SELECT jenis_satuan FROM ck_iku_master WHERE kode = ?");
-        $st->execute([$kode]);
-        if (!$st->fetchColumn()) json_err('IKU tidak ditemukan');
+        $kode  = $b['kode'] ?? '';
+        $tahun = (int)($b['tahun'] ?? 0);
+        if (!$tahun) json_err('tahun required');
+        ikuSiapkanTahun($db, $tahun);            // tahun yang belum punya daftar IKU sendiri: salin dulu
+        if (!ikuBaris($db, $tahun, $kode)) json_err('IKU tidak ditemukan');
 
         $num = function ($k) use ($b) {
             $v = trim((string)($b[$k] ?? ''));
@@ -182,19 +214,95 @@ switch ($act) {
         foreach (['x_label','y_label'] as $k) $f[$k] = trim((string)($b[$k] ?? '')) ?: null;
 
         $sets = implode(', ', array_map(fn($k) => "`$k` = :$k", array_keys($f)));
-        $db->prepare("UPDATE ck_iku_master SET $sets WHERE kode = :kode")->execute($f + [':kode' => $kode]);
+        $db->prepare("UPDATE ck_iku_tahun SET $sets WHERE tahun = :tahun AND kode = :kode")->execute($f + [':tahun' => $tahun, ':kode' => $kode]);
         json_ok(['message' => 'Perjanjian Kinerja tersimpan']);
+
+    // ── POST: siapkan daftar IKU satu tahun (salin dari tahun lain / katalog) ──
+    case 'iku_siapkan':
+        $b = body();
+        $tahun = (int)($b['tahun'] ?? 0);
+        if (!$tahun) json_err('tahun required');
+        $dari = (int)($b['dari'] ?? 0) ?: null;
+        if ($dari && !ikuTahunAda($db, $dari)) json_err("Tahun $dari belum punya daftar IKU");
+        $n = ikuSiapkanTahun($db, $tahun, $dari);
+        json_ok(['disalin' => $n]);
+
+    // ── POST: tambah / ubah satu IKU pada satu tahun ──
+    case 'iku_simpan':
+        $b = body();
+        $tahun = (int)($b['tahun'] ?? 0);
+        $kode  = trim((string)($b['kode'] ?? ''));
+        if (!$tahun || $kode === '') json_err('tahun + kode required');
+        if (!preg_match('/^[0-9A-Za-z.\-]{1,20}$/', $kode)) json_err('Kode IKU hanya huruf/angka/titik, maksimal 20 karakter');
+        $nama = trim((string)($b['nama'] ?? ''));
+        if ($nama === '') json_err('Nama IKU wajib diisi');
+        ikuSiapkanTahun($db, $tahun);
+        $ada = ikuBaris($db, $tahun, $kode);
+
+        $teks = fn($k) => trim((string)($b[$k] ?? '')) ?: null;
+        $f = [
+            'nama' => $nama, 'sasaran_kode' => $teks('sasaran_kode'), 'sasaran_nama' => $teks('sasaran_nama'),
+            'jenis_satuan' => ($b['jenis_satuan'] ?? '%') === 'Non %' ? 'Non %' : '%',
+            'satuan' => $teks('satuan') ?? 'Persen',
+        ];
+        foreach (['target','alokasi_tw1','alokasi_tw2','alokasi_tw3','alokasi_tw4'] as $k) {
+            if (!array_key_exists($k, $b)) continue;
+            $v = trim((string)$b[$k]);
+            if ($v !== '' && (!is_numeric($v) || (float)$v < 0)) json_err("Nilai $k harus angka 0 atau lebih");
+            $f[$k] = $v === '' ? 0 : $v;
+        }
+        foreach (['x_label','y_label'] as $k) if (array_key_exists($k, $b)) $f[$k] = $teks($k);
+        foreach (['definisi','metode','alasan_logis','target_renstra'] as $k) if (array_key_exists($k, $b)) $f[$k] = $teks($k);
+        if ($ada) {
+            $sets = implode(', ', array_map(fn($k) => "`$k` = :$k", array_keys($f)));
+            $db->prepare("UPDATE ck_iku_tahun SET $sets WHERE tahun = :tahun AND kode = :kode")->execute($f + [':tahun' => $tahun, ':kode' => $kode]);
+        } else {
+            $maks = (int)$db->query("SELECT COALESCE(MAX(row_order),0) FROM ck_iku_tahun WHERE tahun = " . $tahun)->fetchColumn();
+            $f += ['tahun' => $tahun, 'kode' => $kode, 'row_order' => $maks + 1, 'has_xy' => $f['jenis_satuan'] === '%' ? 1 : 0, 'jenis_periode' => 'Triwulanan'];
+            $cols = implode(', ', array_map(fn($k) => "`$k`", array_keys($f)));
+            $vals = implode(', ', array_map(fn($k) => ":$k", array_keys($f)));
+            $db->prepare("INSERT INTO ck_iku_tahun ($cols) VALUES ($vals)")->execute($f);
+            // IKU baru harus ada di katalog juga (data lama merujuk kode lewat katalog)
+            $db->prepare("INSERT IGNORE INTO ck_iku_master (kode, nama, jenis_satuan, satuan, row_order) VALUES (?,?,?,?,?)")
+               ->execute([$kode, $nama, $f['jenis_satuan'], $f['satuan'], 1000 + $maks]);
+        }
+        json_ok(['message' => $ada ? 'IKU diperbarui' : 'IKU ditambahkan']);
+
+    // ── POST: keluarkan satu IKU dari daftar satu tahun (ditolak bila sudah ada data capaiannya) ──
+    case 'iku_hapus':
+        $b = body();
+        $tahun = (int)($b['tahun'] ?? 0);
+        $kode  = (string)($b['kode'] ?? '');
+        if (!$tahun || $kode === '' || !ikuTahunAda($db, $tahun)) json_err('tahun + kode tidak valid');
+        $st = $db->prepare("SELECT COUNT(*) FROM ck_entry_iku e JOIN ck_periode p ON p.id = e.periode_id
+                            WHERE p.tahun = ? AND e.iku_kode = ?
+                              AND (e.x_tw1 IS NOT NULL OR e.x_tw2 IS NOT NULL OR e.x_tw3 IS NOT NULL OR e.x_tw4 IS NOT NULL
+                                OR e.realisasi_tw1 IS NOT NULL OR e.realisasi_tw2 IS NOT NULL OR e.realisasi_tw3 IS NOT NULL OR e.realisasi_tw4 IS NOT NULL
+                                OR (e.kendala IS NOT NULL AND e.kendala <> ''))");
+        $st->execute([$tahun, $kode]);
+        if ((int)$st->fetchColumn() > 0) json_err("IKU $kode sudah punya data capaian di tahun $tahun, tidak bisa dikeluarkan.");
+        $db->prepare("DELETE FROM ck_iku_tahun WHERE tahun = ? AND kode = ?")->execute([$tahun, $kode]);
+        $db->prepare("DELETE FROM ck_pk_target WHERE tahun = ? AND iku_kode = ?")->execute([$tahun, $kode]);
+        json_ok(['message' => 'IKU dikeluarkan dari tahun ' . $tahun]);
 
     // ── GET: target PK per tahun (semua IKU × 4 TW) ──
     case 'pk_list':
         $tahun = (int)($_GET['tahun'] ?? 0);
         if (!$tahun) json_err('tahun required');
-        $iku = $db->query("SELECT kode, nama, jenis_satuan, satuan, x_label, y_label FROM ck_iku_master ORDER BY row_order")->fetchAll(PDO::FETCH_ASSOC);
+        $iku = ikuDaftar($db, $tahun);
         $st = $db->prepare("SELECT iku_kode, triwulan, x, y, nilai, daftar_x, daftar_y FROM ck_pk_target WHERE tahun = ?");
         $st->execute([$tahun]);
         $pk = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pk[$r['iku_kode']][$r['triwulan']] = $r;
-        json_ok(['iku' => $iku, 'pk' => $pk]);
+        // narasi PK (kolom dari sql/ck_iku_tahun_narasi.sql) digabung bila tabel tahun ini ada
+        try {
+            $nr = $db->prepare("SELECT kode, definisi, metode, alasan_logis, target_renstra FROM ck_iku_tahun WHERE tahun = ?");
+            $nr->execute([$tahun]);
+            $peta = array_column($nr->fetchAll(PDO::FETCH_ASSOC), null, 'kode');
+            foreach ($iku as &$row) $row += array_diff_key($peta[$row['kode']] ?? ['definisi'=>null,'metode'=>null,'alasan_logis'=>null,'target_renstra'=>null], ['kode'=>1]);
+            unset($row);
+        } catch (PDOException $e) { /* migrasi narasi belum dijalankan */ }
+        json_ok(['iku' => $iku, 'pk' => $pk, 'disiapkan' => ikuTahunAda($db, $tahun)]);
 
     // ── POST: simpan target PK satu IKU (4 triwulan) ──
     case 'pk_save':
@@ -202,15 +310,20 @@ switch ($act) {
         $tahun = (int)($b['tahun'] ?? 0);
         $kode  = $b['kode'] ?? '';
         if (!$tahun || !$kode) json_err('tahun + kode required');
-        $st = $db->prepare("SELECT 1 FROM ck_iku_master WHERE kode = ?");
-        $st->execute([$kode]);
-        if (!$st->fetchColumn()) json_err('IKU tidak ditemukan');
+        if (!ikuBaris($db, $tahun, $kode)) json_err('IKU tidak ditemukan di tahun ini');
         $num = function ($v) {
             $v = trim((string)$v);
             if ($v === '') return null;
             if (!is_numeric($v) || (float)$v < 0) json_err('Angka target harus 0 atau lebih');
             return $v;
         };
+        // Tahun baru: pastikan periode TW I–IV-nya ada supaya bisa dipakai di Entry Capaian
+        $ada = $db->prepare("SELECT 1 FROM ck_periode WHERE tahun = ? AND triwulan = ?");
+        $buat = $db->prepare("INSERT INTO ck_periode (triwulan, tahun, status) VALUES (?, ?, 'open')");
+        foreach (['I','II','III','IV'] as $tw) {
+            $ada->execute([$tahun, $tw]);
+            if (!$ada->fetchColumn()) $buat->execute([$tw, $tahun]);
+        }
         $up = $db->prepare("INSERT INTO ck_pk_target (tahun, iku_kode, triwulan, x, y, nilai, daftar_x, daftar_y)
                             VALUES (?,?,?,?,?,?,?,?)
                             ON DUPLICATE KEY UPDATE x=VALUES(x), y=VALUES(y), nilai=VALUES(nilai), daftar_x=VALUES(daftar_x), daftar_y=VALUES(daftar_y)");
@@ -228,11 +341,12 @@ switch ($act) {
         $st->execute([$periode_id]);
         $per = $st->fetch(PDO::FETCH_ASSOC);
         if (!$per) json_err('Periode tidak ditemukan');
+        kunciTolak($db, $periode_id);
         $n = array_search($per['triwulan'], ['I','II','III','IV'], true) + 1;
 
         $ambil = $db->prepare("SELECT iku_kode, x, y, nilai, daftar_x, daftar_y FROM ck_pk_target WHERE tahun = ? AND triwulan = ?");
         $ambil->execute([(int)$per['tahun'], $per['triwulan']]);
-        $jenis = $db->query("SELECT kode, jenis_satuan FROM ck_iku_master")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $jenis = array_column(ikuDaftar($db, (int)$per['tahun']), 'jenis_satuan', 'kode');
         $cek = $db->prepare("SELECT x_tw$n AS x, y_tw$n AS y, realisasi_tw$n AS r, daftar_x, daftar_y FROM ck_entry_iku WHERE periode_id = ? AND iku_kode = ?");
         $ins = $db->prepare("INSERT INTO ck_entry_iku (periode_id, iku_kode, x_tw$n, y_tw$n, realisasi_tw$n, daftar_x, daftar_y, updated_by) VALUES (?,?,?,?,?,?,?,?)");
         $upd = $db->prepare("UPDATE ck_entry_iku SET x_tw$n=?, y_tw$n=?, realisasi_tw$n=?, daftar_x=?, daftar_y=?, updated_by=? WHERE periode_id=? AND iku_kode=?");
@@ -240,6 +354,7 @@ switch ($act) {
         $terisi = 0; $tanpa = 0;
         foreach ($ambil->fetchAll(PDO::FETCH_ASSOC) as $k) {
             $kode = $k['iku_kode'];
+            if (!isAdmin() && kunciPeriksa($db, $periode_id, $kode)) { $tanpa++; continue; }   // IKU terkunci dilewati
             $pct  = ($jenis[$kode] ?? '') === '%';
             $x = $pct ? $k['x'] : null; $y = $pct ? $k['y'] : null; $r = $pct ? null : $k['nilai'];
             if ($x === null && $y === null && $r === null) { $tanpa++; continue; }
@@ -264,6 +379,7 @@ switch ($act) {
         $ro_master_id = (int)($body['ro_master_id'] ?? 0);
         $iku_kode    = $body['iku_kode'] ?? '';
         if (!$periode_id || !$ro_master_id || !$iku_kode) json_err('periode_id + ro_master_id + iku_kode required');
+        kunciTolak($db, $periode_id, $iku_kode);
 
         $uid = user_id();
 
@@ -298,7 +414,7 @@ switch ($act) {
         $periode_id = (int)($_GET['periode_id'] ?? 0);
         if (!$periode_id) json_err('periode_id required');
 
-        $total = 17;
+        $total = (int)count(ikuDaftar($db, tahunPeriode($db, $periode_id)));
         $stmt = $db->prepare("
             SELECT COUNT(DISTINCT iku_kode) AS isi
             FROM ck_entry_iku
@@ -420,6 +536,7 @@ switch ($act) {
         $stmt->execute([$periode_id]);
         $per = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$per) json_err('Periode tidak ditemukan');
+        kunciTolak($db, $periode_id);
         try {
             $db->query("SELECT 1 FROM ck_iku_ikss LIMIT 1");
             $db->query("SELECT 1 FROM ikss_links LIMIT 1");
@@ -438,8 +555,9 @@ switch ($act) {
         $upd = $db->prepare("UPDATE ck_entry_iku SET link_bukti = ?, link_tl = ?, updated_by = ? WHERE periode_id = ? AND iku_kode = ?");
 
         $terisi = 0; $tanpa_ikss = 0; $tanpa_link = 0;
-        foreach ($db->query("SELECT kode FROM ck_iku_master")->fetchAll(PDO::FETCH_COLUMN) as $kode) {
+        foreach (array_column(ikuDaftar($db, (int)$per['tahun']), 'kode') as $kode) {
             if (!isset($map[$kode])) { $tanpa_ikss++; continue; }
+            if (!isAdmin() && kunciPeriksa($db, $periode_id, $kode)) continue;   // IKU terkunci dilewati
             $q->execute(array_merge([$map[$kode], 'TW ' . $per['triwulan']], $pakai_tahun ? [(int)$per['tahun']] : []));
             $l = $q->fetch(PDO::FETCH_ASSOC);
             $b = trim($l['link_dokumen_sumber'] ?? ''); $t = trim($l['link_tindak_lanjut'] ?? '');
@@ -451,7 +569,7 @@ switch ($act) {
             $nt = trim((string)$e['link_tl'])    !== '' ? $e['link_tl']    : ($t ?: null);
             if ($nb !== $e['link_bukti'] || $nt !== $e['link_tl']) { $upd->execute([$nb, $nt, user_id(), $periode_id, $kode]); $terisi++; }
         }
-        json_ok(['terisi' => $terisi, 'tanpa_ikss' => $tanpa_ikss, 'tanpa_link' => $tanpa_link]);
+        json_ok(['terisi' => $terisi, 'tanpa_ikss' => $tanpa_ikss, 'tanpa_link' => $tanpa_link, 'total' => count(ikuDaftar($db, (int)$per['tahun']))]);
 
     // ── GET: daftar foto bukti semua RO pada satu periode ──
     // Dipakai halaman Entry supaya galeri tiap baris RO terisi dalam satu request.
@@ -489,6 +607,7 @@ switch ($act) {
         $periode_id   = (int)($_POST['periode_id'] ?? 0);
         $keterangan   = trim($_POST['keterangan'] ?? '');
         if (!$ro_master_id || !$periode_id) json_err('ro_master_id + periode_id required');
+        kunciTolak($db, $periode_id, kunciKodeFoto($db, $ro_master_id, trim($_POST['iku_kode'] ?? '')));
 
         if (empty($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
             $pesan = [
@@ -575,10 +694,11 @@ switch ($act) {
         $id = (int)($body['id'] ?? 0);
         if (!$id) json_err('id required');
 
-        $stmt = $db->prepare("SELECT file_path FROM ck_ro_bukti_foto WHERE id = ?");
+        $stmt = $db->prepare("SELECT file_path, periode_id, ro_master_id, iku_kode FROM ck_ro_bukti_foto WHERE id = ?");
         $stmt->execute([$id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$row) json_err('Foto tidak ditemukan');
+        kunciTolak($db, (int)$row['periode_id'], kunciKodeFoto($db, (int)$row['ro_master_id'], (string)($row['iku_kode'] ?? '')));
 
         $abs = __DIR__ . '/../' . $row['file_path'];
         if (is_file($abs)) @unlink($abs);
@@ -593,6 +713,8 @@ switch ($act) {
         $b  = body();
         $id = (int)($b['id'] ?? 0);
         if ($id) {
+            $n = $db->prepare("SELECT periode_id, iku_kode FROM ck_uraian_node WHERE id = ?"); $n->execute([$id]);
+            if ($r = $n->fetch(PDO::FETCH_ASSOC)) kunciTolak($db, (int)$r['periode_id'], (string)$r['iku_kode']);
             $db->prepare("UPDATE ck_uraian_node SET narasi = ?, updated_by = ? WHERE id = ?")
                ->execute([$b['narasi'] ?? null, user_id(), $id]);
             json_ok(['id' => $id]);
@@ -605,6 +727,7 @@ switch ($act) {
         $parent_id    = (int)($b['parent_id'] ?? 0);
         if (!$periode_id || !$iku_kode || ($ro_master_id <= 0 && $ro_master_id !== -1)) json_err('periode_id + iku_kode + ro_master_id required');   // -1 = kegiatan IKU tanpa RO
         if (!in_array($tipe, ['kegiatan', 'sub', 'tahap'], true)) json_err('tipe tidak valid');
+        kunciTolak($db, $periode_id, $iku_kode);
 
         // Aturan susunan: kegiatan di akar; sub di bawah kegiatan; tahapan di bawah kegiatan ATAU sub
         if ($tipe === 'kegiatan') {
@@ -633,6 +756,8 @@ switch ($act) {
         $b  = body();
         $id = (int)($b['id'] ?? 0);
         if (!$id) json_err('id required');
+        $n = $db->prepare("SELECT periode_id, iku_kode FROM ck_uraian_node WHERE id = ?"); $n->execute([$id]);
+        if ($r = $n->fetch(PDO::FETCH_ASSOC)) kunciTolak($db, (int)$r['periode_id'], (string)$r['iku_kode']);
 
         $semua = [$id]; $antri = [$id];
         while ($antri) {

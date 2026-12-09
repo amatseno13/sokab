@@ -19,7 +19,10 @@ ini_set('display_errors', '0');   // notice/warning tercetak ke isi PDF/DOCX/XLS
 require_once __DIR__ . '/../includes/check_session.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/ro_berlaku.php';
+require_once __DIR__ . '/../includes/iku_tahun.php';
 require_once __DIR__ . '/../includes/docx_notula.php';
+require_once __DIR__ . '/../includes/docx_notula_pk.php';
+require_once __DIR__ . '/../includes/template_katalog.php';
 require_once __DIR__ . '/../includes/docx_dokumen_sumber.php';
 require_once __DIR__ . '/../includes/xlsx_kertas_kerja.php';
 
@@ -125,10 +128,10 @@ function ambilMeta(PDO $db, int $periode_id): array {
         if ($m) return $m;
     }
     return [
-        'periode_id' => $periode_id, 'satker' => 'BPS Kota Bima',
+        'periode_id' => $periode_id, 'satker' => SATKER_NAMA,
         'nilai_sakip' => '', 'predikat' => '', 'hari_tanggal' => '', 'waktu' => '',
         'tempat' => '', 'pimpinan' => '', 'kepala_satker' => '', 'notulis' => '',
-        'tempat_ttd' => 'Kota Bima',
+        'tempat_ttd' => SATKER_KOTA,
     ];
 }
 
@@ -209,11 +212,13 @@ function susunPayloadDokumenSumber(PDO $db, int $pid, string $kode, string $mode
     $tw     = $periode['triwulan'];
     $tw_idx = array_search($tw, ['I', 'II', 'III', 'IV'], true) + 1;
 
+    $src_iku = ikuSumber($db, (int)$periode['tahun']);
+
     $stmt = $db->prepare("
         SELECT m.*, e.x_tw{$tw_idx} AS x_val, e.y_tw{$tw_idx} AS y_val,
                e.realisasi_tw{$tw_idx} AS real_val,
                e.kendala, e.solusi, e.rtl, e.pic, e.batas_waktu
-        FROM ck_iku_master m
+        FROM {$src_iku} m
         LEFT JOIN ck_entry_iku e ON e.iku_kode = m.kode AND e.periode_id = :pid
         WHERE m.kode = :kode
     ");
@@ -292,9 +297,7 @@ function susunPayloadDokumenSumber(PDO $db, int $pid, string $kode, string $mode
         $stmt->execute([$pid, $kode]);
         $narasi_poin = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
         // Kunci narasi per IKU = -(row_order*1000 + poin); kunci lama (-poin) cadangan (lihat entry.php)
-        $stmt = $db->prepare("SELECT row_order FROM ck_iku_master WHERE kode = ?");
-        $stmt->execute([$kode]);
-        $kunci_iku = (int)$stmt->fetchColumn() * 1000;
+        $kunci_iku = (int)(ikuBaris($db, (int)$periode['tahun'], $kode)['row_order'] ?? 0) * 1000;
         // Baris RTL tanpa nomor = subjudul (kegiatan); foto/narasi terikat urutan poin bernomor (idx)
         foreach (dsParsePoin($r['rtl']) as $it) {
             if ($it['judul']) { $ro_list[] = ['nama_ro' => '', 'narasi' => $it['teks'], 'foto' => [], 'judul' => true]; continue; }
@@ -357,7 +360,7 @@ function susunPayloadDokumenSumber(PDO $db, int $pid, string $kode, string $mode
     }
 
     $payload = [
-        'satker'       => 'BPS Kota Bima',
+        'satker'       => SATKER_NAMA,
         'triwulan'     => $tw,
         'tahun'        => (int)$periode['tahun'],
         'kode'         => $r['kode'],
@@ -587,12 +590,14 @@ case 'generate_db':
     $tw     = $periode['triwulan'];
     $tw_idx = array_search($tw, ['I', 'II', 'III', 'IV'], true) + 1;
 
+    $src_iku = ikuSumber($db, (int)$periode['tahun']);
+
     $stmt = $db->prepare("
         SELECT m.*, e.x_tw{$tw_idx} AS x_val, e.y_tw{$tw_idx} AS y_val,
                e.realisasi_tw{$tw_idx} AS real_val,
                e.kendala, e.solusi, e.rtl, e.pic, e.batas_waktu,
                e.link_bukti, e.link_tl, e.daftar_x, e.daftar_y
-        FROM ck_iku_master m
+        FROM {$src_iku} m
         LEFT JOIN ck_entry_iku e ON e.iku_kode = m.kode AND e.periode_id = :pid
         WHERE m.jenis_iku = 'IKU'
         ORDER BY m.row_order
@@ -723,7 +728,7 @@ case 'generate_db':
     if ($ttd !== '' && $tgl_saja !== '') $ttd .= ', ' . $tgl_saja;
 
     $payload = [
-        'satker'      => $meta['satker'] ?: 'BPS Kota Bima',
+        'satker'      => $meta['satker'] ?: SATKER_NAMA,
         'nilai_sakip' => (string)$meta['nilai_sakip'],
         'predikat'    => (string)$meta['predikat'],
         'triwulan'    => $tw,
@@ -765,6 +770,84 @@ case 'generate_db':
         'dok_gagal'       => $hasil['dok_gagal'] ?? [],
     ]));
     header('Access-Control-Expose-Headers: X-Notula-Info');
+    header('Cache-Control: no-store');
+    readfile($f_out);
+    @unlink($f_out);
+    exit;
+
+// ── NOTULA PERJANJIAN KINERJA — satu tahun, semua IKU (data: Target PK Triwulanan) ──
+case 'generate_notula_pk':
+    $tahun = (int)($_GET['tahun'] ?? $_POST['tahun'] ?? 0);
+    if (!$tahun) json_err('tahun required');
+    if (!class_exists('ZipArchive')) json_err('Ekstensi PHP "zip" tidak aktif.', 500);
+    if (!file_exists(DOKSUM_TEMPLATE_KOSONG)) json_err('Template blank_dokumen_sumber.docx tidak ditemukan.', 500);
+    if ($m = masalahTmp()) json_err($m, 500);
+    bersihkanTmp();
+
+    $in = $_POST + $_GET;
+    $ikuList = ikuDaftar($db, $tahun);
+    if (!$ikuList) json_err('Belum ada IKU untuk tahun ' . $tahun);
+
+    // target PK per IKU per triwulan
+    $st = $db->prepare("SELECT iku_kode, triwulan, x, y, nilai, daftar_x, daftar_y FROM ck_pk_target WHERE tahun = ?");
+    $st->execute([$tahun]);
+    $pk = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pk[$r['iku_kode']][$r['triwulan']] = $r;
+
+    // narasi (kolom opsional)
+    $narasi = [];
+    try {
+        $st = $db->prepare("SELECT kode, definisi, metode, alasan_logis, target_renstra FROM ck_iku_tahun WHERE tahun = ?");
+        $st->execute([$tahun]);
+        $narasi = array_column($st->fetchAll(PDO::FETCH_ASSOC), null, 'kode');
+    } catch (PDOException $e) { /* sql/ck_iku_tahun_narasi.sql belum dijalankan */ }
+
+    // tahun lalu: target PK dan realisasi TW IV (hanya bila tahun lalu punya daftar IKU sendiri)
+    $lalu = ikuTahunAda($db, $tahun - 1) ? array_column(ikuDaftar($db, $tahun - 1), null, 'kode') : [];
+    $real = [];
+    $st = $db->prepare("SELECT e.iku_kode, e.x_tw4, e.y_tw4, e.realisasi_tw4 FROM ck_entry_iku e JOIN ck_periode p ON p.id = e.periode_id WHERE p.tahun = ? AND p.triwulan = 'IV'");
+    $st->execute([$tahun - 1]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $real[$r['iku_kode']] = $r;
+
+    $iku = [];
+    foreach ($ikuList as $m) {
+        $k = $m['kode'];
+        $nr = $narasi[$k] ?? [];
+        $rl = $real[$k] ?? null;
+        $realisasi = null;
+        if ($rl) {
+            if ($m['jenis_satuan'] === '%') $realisasi = realisasiXY($rl['x_tw4'], $rl['y_tw4']);
+            elseif ($rl['realisasi_tw4'] !== null) $realisasi = (float)$rl['realisasi_tw4'];
+        }
+        $iku[] = $m + [
+            'definisi' => $nr['definisi'] ?? '', 'metode' => $nr['metode'] ?? '', 'alasan_logis' => $nr['alasan_logis'] ?? '',
+            'target_renstra' => $nr['target_renstra'] ?? '',
+            'target_lalu' => isset($lalu[$k]) ? pkAngka($lalu[$k]['target']) : 'n/a',
+            'realisasi_lalu' => $realisasi === null ? 'n/a' : pkAngka($realisasi),
+            'tw' => $pk[$k] ?? [],
+        ];
+    }
+
+    $f_out = NOTULA_TMP . '/pk_' . bin2hex(random_bytes(8)) . '.docx';
+    try {
+        buatNotulaPkDocx([
+            'tahun' => $tahun, 'jenis' => ($in['jenis'] ?? '') === 'reviu' ? 'reviu' : 'penetapan',
+            'satker' => SATKER_NAMA, 'penyampaian' => (string)($in['penyampaian'] ?? ''),
+            'agenda' => [
+                'hari_tanggal' => trim((string)($in['hari_tanggal'] ?? '')) ?: '-', 'waktu' => trim((string)($in['waktu'] ?? '')) ?: '-',
+                'tempat' => trim((string)($in['tempat'] ?? '')) ?: '-', 'pimpinan' => trim((string)($in['pimpinan'] ?? '')) ?: SATKER_PIMPINAN,
+                'kepala_satker' => trim((string)($in['kepala_satker'] ?? '')) ?: 'xxx', 'notulis' => trim((string)($in['notulis'] ?? '')) ?: 'xxx',
+                'tempat_tanggal_ttd' => trim((string)($in['tempat_tanggal_ttd'] ?? '')) ?: 'Tempat, Tanggal',
+            ],
+            'iku' => $iku,
+        ], DOKSUM_TEMPLATE_KOSONG, $f_out);
+    } catch (Throwable $e) {
+        @unlink($f_out);
+        json_err('Gagal menyusun notula PK: ' . $e->getMessage(), 500);
+    }
+    header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    header('Content-Disposition: attachment; filename="Notula_Perjanjian_Kinerja_' . $tahun . '.docx"');
+    header('Content-Length: ' . filesize($f_out));
     header('Cache-Control: no-store');
     readfile($f_out);
     @unlink($f_out);
@@ -813,7 +896,7 @@ case 'generate_dokumen_sumber':
     $out_path = NOTULA_TMP . '/dsum_out_' . bin2hex(random_bytes(8)) . '.docx';
 
     try {
-        $info = buatDokumenSumberDocx($payload, DOKSUM_TEMPLATE_KOSONG, $out_path);
+        $info = buatDokumenSumberAtauTemplate($payload, DOKSUM_TEMPLATE_KOSONG, $out_path);
     } catch (Throwable $e) {
         error_log('[SOKAB dokumen_sumber] ' . $e->getMessage());
         @unlink($out_path);
@@ -854,7 +937,7 @@ case 'generate_dokumen_sumber_semua':
     @ini_set('memory_limit', '512M');
 
     $daftar = []; $periode = null;
-    foreach ($db->query("SELECT kode FROM ck_iku_master WHERE jenis_iku = 'IKU' ORDER BY row_order")->fetchAll(PDO::FETCH_COLUMN) as $k) {
+    foreach (array_column(array_filter(ikuDaftar($db, tahunPeriode($db, $pid)), fn($m) => $m['jenis_iku'] === 'IKU'), 'kode') as $k) {
         [$pl, $periode] = susunPayloadDokumenSumber($db, $pid, $k, $mode);
         if ($mode === 'tl' && trim((string)$pl['rtl']) === '') continue;   // tak ada RTL → tak ada yang dibuktikan
         $daftar[] = $pl;
@@ -887,7 +970,7 @@ case 'generate_dokumen_sumber_semua':
 
     $out_path = NOTULA_TMP . '/dsum_all_' . bin2hex(random_bytes(8)) . '.docx';
     try {
-        $info = buatDokumenSumberDocx($payload, DOKSUM_TEMPLATE_KOSONG, $out_path);
+        $info = buatDokumenSumberAtauTemplate($payload, DOKSUM_TEMPLATE_KOSONG, $out_path);
     } catch (Throwable $e) {
         error_log('[SOKAB dokumen_sumber_semua] ' . $e->getMessage());
         @unlink($out_path);
@@ -945,7 +1028,7 @@ case 'unduh_paket_dokumen':
             $isi = buatDokumenSumberPdf($payload, $inf);
         } else {
             $tmp = NOTULA_TMP . '/paket_' . bin2hex(random_bytes(6)) . '.docx';
-            $inf = buatDokumenSumberDocx($payload, DOKSUM_TEMPLATE_KOSONG, $tmp);
+            $inf = buatDokumenSumberAtauTemplate($payload, DOKSUM_TEMPLATE_KOSONG, $tmp);
             $isi = (string)file_get_contents($tmp);
             @unlink($tmp);
         }
@@ -959,7 +1042,7 @@ case 'unduh_paket_dokumen':
     if ($zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) json_err('Gagal membuat berkas ZIP.', 500);
 
     try {
-        foreach ($db->query("SELECT kode FROM ck_iku_master WHERE jenis_iku = 'IKU' ORDER BY row_order")->fetchAll(PDO::FETCH_COLUMN) as $k) {
+        foreach (array_column(array_filter(ikuDaftar($db, (int)$per['tahun']), fn($m) => $m['jenis_iku'] === 'IKU'), 'kode') as $k) {
             $folder = (int)$per['tahun'] . '/TW' . $per['triwulan'] . '/' . preg_replace('/[^0-9A-Za-z.]+/', '_', $k) . '/';
             $n_iku = 0;
 
@@ -1103,7 +1186,7 @@ case 'meta_save':
     }
 
     $f = [
-        'satker'        => trim($b['satker']        ?? 'BPS Kota Bima'),
+        'satker'        => trim($b['satker']        ?? SATKER_NAMA),
         'nilai_sakip'   => trim($b['nilai_sakip']   ?? ''),
         'predikat'      => trim($b['predikat']      ?? ''),
         'hari_tanggal'  => trim($b['hari_tanggal']  ?? ''),

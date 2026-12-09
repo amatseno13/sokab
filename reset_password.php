@@ -121,11 +121,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <hr>
             <div class="form-group">
                 <label>🔑 Password Baru untuk <span style="color:#0ea5e9">admin</span></label>
-                <input type="text" name="admin_pass" placeholder="Contoh: Admin@BPS2026" value="admin123" required>
+                <input type="text" name="admin_pass" placeholder="Minimal 8 karakter" required>
             </div>
             <div class="form-group">
                 <label>🔑 Password Baru untuk <span style="color:#48bb78">user</span></label>
-                <input type="text" name="user_pass" placeholder="Contoh: User@BPS2026" value="user123" required>
+                <input type="text" name="user_pass" placeholder="Minimal 8 karakter" required>
             </div>
             <button type="submit" class="btn">⚡ Reset & Update Database</button>
         </form>

@@ -127,6 +127,9 @@ body{font-family:'Segoe UI',sans-serif;background:#f5f7fa;color:#2c3e50}
         &#x1F517; Ambil Link Semua IKU dari IKSS
     </button>
 
+    <button class="btn-export" id="btn-kunci" style="display:none" onclick="kunciPeriode()"
+            title="Admin: kunci seluruh triwulan ini supaya pengguna lain tidak bisa mengubah entri"></button>
+
     <button class="btn-export" id="btn-pk-semua" onclick="isiDariPK()"
             title="Isi X/Y, nilai, dan daftar semua IKU dari Target PK Triwulanan (yang sudah terisi tidak ditimpa)">
         &#x1F3AF; Isi Semua dari Target PK
@@ -236,6 +239,11 @@ async function loadIKU() {
         return;
     }
 
+    ADMIN = !!r1.admin; KUNCI_PERIODE = !!r1.kunci_periode;
+    const bk = document.getElementById('btn-kunci');
+    bk.style.display = ADMIN ? '' : 'none';
+    bk.textContent = KUNCI_PERIODE ? '🔓 Buka Kunci Triwulan' : '🔒 Kunci Triwulan';
+
     // Update progress
     const { total, isi } = r2;
     const pct = Math.round(isi / total * 100);
@@ -257,6 +265,8 @@ async function loadIKU() {
         ikuList.forEach(iku => {
             const st = iku.status_isi || 'kosong';
             const stLabel = { isi: '✅ Sudah Diisi', sebagian: '⚠️ Sebagian', kosong: '⬜ Belum Diisi' }[st];
+            const kunci = iku.terkunci;   // 'periode' | 'iku' | null
+            const bolehUbah = ADMIN || !kunci;
             const lastEdit = iku.updated_at
                 ? `${iku.diisi_oleh || 'user'} · ${iku.updated_at.substring(0,16)}`
                 : '—';
@@ -265,10 +275,11 @@ async function loadIKU() {
                 <td><span class="kode-badge">${iku.kode}</span></td>
                 <td><div class="card-nama">${iku.nama}</div>
                     <div class="card-sasaran">${iku.sasaran_kode} · ${iku.sasaran_nama||''}</div></td>
-                <td><span class="status-pill ${st}">${stLabel}</span></td>
+                <td><span class="status-pill ${st}">${stLabel}</span>${kunci ? '<div style="font-size:.72rem;color:#b45309;font-weight:700;margin-top:.25rem">🔒 Dikunci admin</div>' : ''}</td>
                 <td class="last-edit">${lastEdit}</td>
                 <td><button class="btn-isi" onclick="event.stopPropagation();bukaEntry('${iku.kode}')">
-                    ${st === 'kosong' ? 'Isi Data' : 'Edit'}</button></td>
+                    ${!bolehUbah ? 'Lihat' : st === 'kosong' ? 'Isi Data' : 'Edit'}</button>
+                    ${ADMIN && kunci !== 'periode' ? `<button class="btn-isi" style="margin-left:.3rem;background:#fff;color:#92400e;border:1px solid #fcd34d" title="${kunci ? 'Buka kunci IKU' : 'Kunci IKU'}" onclick="event.stopPropagation();kunciIku('${iku.kode}', ${!kunci})">${kunci ? '🔓' : '🔒'}</button>` : ''}</td>
             </tr>`;
         });
         html += '</tbody></table>';
@@ -285,7 +296,7 @@ async function isiLinkSemuaIKSS() {
             body: JSON.stringify({periode_id: getPeriodeId()})
         }).then(r => r.json());
         if (!r.success) throw new Error(r.message);
-        const sudah = 17 - r.terisi - r.tanpa_ikss - r.tanpa_link;
+        const sudah = r.total - r.terisi - r.tanpa_ikss - r.tanpa_link;
         alert(`Selesai.\n\n- Baru terisi: ${r.terisi} IKU\n- Sudah terisi sebelumnya (dibiarkan): ${sudah} IKU\n- Belum ada link di IKSS untuk triwulan ini: ${r.tanpa_link} IKU\n- Belum dipetakan ke IKSS: ${r.tanpa_ikss} IKU`);
         loadIKU();
     } catch (e) {
@@ -294,6 +305,22 @@ async function isiLinkSemuaIKSS() {
         btn.disabled = false;
     }
 }
+
+let ADMIN = false, KUNCI_PERIODE = false;
+
+async function setKunci(iku_kode, kunci) {
+    try {
+        const r = await fetch(`${API}?action=kunci_set`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({periode_id: getPeriodeId(), iku_kode, kunci})}).then(r => r.json());
+        if (!r.success) throw new Error(r.message);
+        showToast(r.message); loadIKU();
+    } catch (e) { alert('Gagal: ' + e.message); }
+}
+function kunciPeriode() {
+    if (!KUNCI_PERIODE && !confirm('Kunci seluruh triwulan ini? Pengguna non-admin tidak bisa lagi mengubah entri (admin tetap bisa).')) return;
+    setKunci('', !KUNCI_PERIODE);
+}
+function kunciIku(kode, kunci) { setKunci(kode, kunci); }
 
 async function isiDariPK() {
     const btn = document.getElementById('btn-pk-semua');

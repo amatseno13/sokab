@@ -9,6 +9,7 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../config/satker.php';
 
 function isLoggedIn() {
     return isset($_SESSION['user_id']) &&

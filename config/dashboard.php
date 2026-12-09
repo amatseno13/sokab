@@ -33,6 +33,7 @@ return [
         'monitoring-kinerja',
         'monitoring-renstra',
         'notula-kinerja',
+        'template-dokumen',
         'capaian-kinerja',
         'permindok',
         'lakin-draft',
@@ -68,6 +69,7 @@ return [
         'dokumen',              // dokumen Drive/tautan + iframe Capaian Kinerja
         'lakin',                // LAKIN draft & final
         'util',                 // pembantu kecil (closeModal)
+        'pratinjau',            // pratinjau dokumen Word/PDF sebelum diunduh
         'ikss_functions',       // Monitoring Capaian Kinerja
         'permindok_functions',  // Permintaan Dokumen
         'notula_frame',         // iframe Generate Notula

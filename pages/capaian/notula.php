@@ -238,11 +238,11 @@ tr:hover td{background:#fffaf5}
             <div class="field"><label>Predikat</label><input id="m_predikat"></div>
             <div class="field"><label>Hari / Tanggal Rapat</label><input id="m_hari_tanggal" placeholder="Senin, 6 April 2026"></div>
             <div class="field"><label>Waktu</label><input id="m_waktu" placeholder="09.00 WITA — selesai"></div>
-            <div class="field"><label>Tempat</label><input id="m_tempat" placeholder="Ruang Rapat BPS Kota Bima"></div>
-            <div class="field"><label>Pimpinan Rapat</label><input id="m_pimpinan" placeholder="Kepala BPS Kota Bima"></div>
+            <div class="field"><label>Tempat</label><input id="m_tempat" placeholder="<?= htmlspecialchars(SATKER_TEMPAT_RAPAT) ?>"></div>
+            <div class="field"><label>Pimpinan Rapat</label><input id="m_pimpinan" placeholder="<?= htmlspecialchars(SATKER_PIMPINAN) ?>"></div>
             <div class="field"><label>Nama Kepala Satker</label><input id="m_kepala_satker" placeholder="Nama lengkap + gelar"><small>Untuk blok tanda tangan</small></div>
             <div class="field"><label>Nama Notulis</label><input id="m_notulis"></div>
-            <div class="field"><label>Kota (blok TTD)</label><input id="m_tempat_ttd" placeholder="Kota Bima"></div>
+            <div class="field"><label>Kota (blok TTD)</label><input id="m_tempat_ttd" placeholder="<?= htmlspecialchars(SATKER_KOTA) ?>"></div>
         </div>
         <div class="btn-row">
             <button class="btn btn-ghost" onclick="simpanMeta()">💾 Simpan Informasi Rapat</button>
@@ -297,6 +297,7 @@ tr:hover td{background:#fffaf5}
 
 <div class="toast" id="toast"></div>
 
+<script src="../../assets/js/pratinjau.js"></script>
 <script src="../../assets/js/konfirmasi.js?v=<?= filemtime(__DIR__ . '/../../assets/js/konfirmasi.js') ?>"></script>
 <script>
 const API = '../../api/notula_api.php';
@@ -744,11 +745,7 @@ async function generateNotula() {
         const disp = res.headers.get('Content-Disposition') || '';
         const nama = (disp.match(/filename="(.+?)"/) || [])[1] || 'Notula.docx';
 
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = nama;
-        document.body.appendChild(a); a.click(); a.remove();
-        URL.revokeObjectURL(url);
+        await berkasSelesai(blob, nama);   // pratinjau dulu, unduh dari jendela pratinjau
 
         let extra = '';
         try {
@@ -796,10 +793,7 @@ async function unduhDokumenSumberSemua(tl) {
         await pastikanBerkas(res);
         const blob = await res.blob();
         const nama = ((res.headers.get('Content-Disposition') || '').match(/filename="(.+?)"/) || [])[1] || 'Bukti_Dokumen_Sumber_Semua_IKU';
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob); a.download = nama;
-        document.body.appendChild(a); a.click(); a.remove();
-        URL.revokeObjectURL(a.href);
+        await berkasSelesai(blob, nama);
         let info = {}; try { info = JSON.parse(res.headers.get('X-Dokumen-Sumber-Info') || '{}'); } catch (e) {}
         toast(`Terunduh: ${nama}${info.iku ? ` (${info.iku} IKU, ${info.foto_terpasang || 0} foto)` : ''}`);
     } catch (e) { toast(e.message, false); }

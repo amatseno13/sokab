@@ -5,6 +5,7 @@
  */
 
 session_start();
+require_once __DIR__ . '/config/satker.php';
 
 if (isset($_SESSION['user_id'])) {
     header('Location: dashboard.php');
@@ -20,7 +21,7 @@ $message = $_GET['message'] ?? '';
     <meta charset="UTF-8">
     <link rel="icon" type="image/png" href="assets/images/logo-bps.png">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - SOKAB BPS Bima</title>
+    <title>Login - SOKAB <?= htmlspecialchars(SATKER_NAMA) ?></title>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="assets/css/login.css">
 </head>
@@ -29,12 +30,12 @@ $message = $_GET['message'] ?? '';
         <!-- Kiri - Branding -->
         <div class="login-left">
             <div class="logo-container">
-                <img src="assets/images/logo-bps.png" alt="BPS Bima" style="width:100%;max-width:150px;border-radius:12px;margin-bottom:1.5rem;box-shadow:0 8px 24px rgba(0,0,0,0.15);">
+                <img src="assets/images/logo-bps.png" alt="<?= htmlspecialchars(SATKER_NAMA) ?>" style="width:100%;max-width:150px;border-radius:12px;margin-bottom:1.5rem;box-shadow:0 8px 24px rgba(0,0,0,0.15);">
                 <h1 class="brand-name">SOKAB</h1>
-                <p class="brand-tagline">SAKIP Online BPS Kota Bima</p>
+                <p class="brand-tagline">SAKIP Online <?= htmlspecialchars(SATKER_NAMA) ?></p>
             </div>
             <p class="brand-description">
-                Sistem pengelolaan dokumen SAKIP BPS Kota Bima terintegrasi.
+                Sistem pengelolaan dokumen SAKIP <?= htmlspecialchars(SATKER_NAMA) ?> terintegrasi.
             </p>
         </div>
 
@@ -80,7 +81,7 @@ $message = $_GET['message'] ?? '';
             </form>
 
             <div class="login-footer">
-                <p>BPS Kota Bima &copy; <?php echo date('Y'); ?></p>
+                <p><?= htmlspecialchars(SATKER_NAMA) ?> &copy; <?php echo date('Y'); ?></p>
             </div>
         </div>
     </div>

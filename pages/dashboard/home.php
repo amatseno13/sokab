@@ -1,8 +1,8 @@
 <?php /* Halaman: home */ ?>
             <div id="page-home" class="content-page active">
                 <div class="hero" style="background: linear-gradient(135deg, #1e293b, #0ea5e9); border-radius: 16px; padding: 2.5rem 3rem; margin-bottom: 0;">
-                    <h1 style="color:white; font-size:2rem; margin-bottom:0.5rem"><span style="color:#f6ad55">SOKAB</span> — SAKIP Online BPS Kota Bima</h1>
-                    <p style="color:rgba(255,255,255,0.85); font-size:0.95rem; margin:10">Sistem Manajemen SAKIP Terintegrasi BPS Kota Bima</p>
+                    <h1 style="color:white; font-size:2rem; margin-bottom:0.5rem"><span style="color:#f6ad55">SOKAB</span> — SAKIP Online <?= htmlspecialchars(SATKER_NAMA) ?></h1>
+                    <p style="color:rgba(255,255,255,0.85); font-size:0.95rem; margin:10">Sistem Manajemen SAKIP Terintegrasi <?= htmlspecialchars(SATKER_NAMA) ?></p>
                 </div>
 
                 <!-- Stats ringkas -->

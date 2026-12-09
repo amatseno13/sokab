@@ -2,6 +2,7 @@
    Termasuk pemuat iframe halaman Entry Capaian Kinerja. */
 
 function loadCapaianKinerja() { muatIframeHalaman('content-capaian-kinerja', 'pages/capaian/index.php'); }
+function loadTemplateDokumen() { muatIframeHalaman('content-template-dokumen', 'pages/capaian/template_dokumen.php'); }
 function loadPkTarget() { muatIframeHalaman('content-pk-target', 'pages/capaian/pk_target.php'); }
 
 function muatIframeHalaman(idContainer, src) {
