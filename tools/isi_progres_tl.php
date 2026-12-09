@@ -28,6 +28,8 @@ $tahun    = (int)($cli ? ($opt['tahun'] ?? 2026) : ($_GET['tahun'] ?? 2026));
 $tw       = array_filter(explode(',', strtoupper($cli ? ($opt['tw'] ?? 'I,II,III') : ($_GET['tw'] ?? 'I,II,III'))), fn($t) => in_array($t, ['I', 'II', 'III', 'IV'], true));
 
 $db = getDBConnection();
+// Berkas pembatal (undo) ditulis sebelum data diubah: jalankan di phpMyAdmin untuk mengembalikan.
+$undo = [];
 echo $jalankan ? "=== ISI SUNGGUHAN ===\n" : "=== SIMULASI (tidak ada yang diubah; tambahkan ?jalankan=1) ===\n";
 
 $iku = $db->query("SELECT kode, row_order FROM ck_iku_master ORDER BY row_order")->fetchAll(PDO::FETCH_ASSOC);
@@ -46,8 +48,19 @@ foreach ($tw as $t) {
         $cari->execute([$pid, $k]);
         $r = $cari->fetch(PDO::FETCH_ASSOC);
         if ($r && $r['progres'] !== null) { $n['sudah']++; continue; }   // sudah ada nilainya: jangan ditimpa
-        if ($jalankan) { $r ? $ubah->execute([$r['id']]) : $baru->execute([$pid, $k, $m['kode']]); }
+        if ($jalankan) {
+            $undo[] = $r ? "UPDATE ck_entry_ro SET progres = NULL WHERE id = {$r['id']};"
+                         : "DELETE FROM ck_entry_ro WHERE periode_id = $pid AND ro_master_id = $k;";
+            $r ? $ubah->execute([$r['id']]) : $baru->execute([$pid, $k, $m['kode']]);
+        }
         $n['isi']++;
     }
     echo "TW $t $tahun (periode $pid): {$n['isi']} IKU " . ($jalankan ? 'diisi' : 'akan diisi') . " 100%, {$n['sudah']} sudah terisi (dibiarkan)\n";
+}
+if ($jalankan && $undo) {
+    $dir = __DIR__ . '/backup';
+    is_dir($dir) || mkdir($dir, 0775, true);
+    $f = $dir . '/undo_isi_progres_tl_' . date('Ymd_His') . '.sql';
+    file_put_contents($f, "-- Pembatal isi_progres_tl.php (" . date('c') . ")\n" . implode("\n", $undo) . "\n");
+    echo "Berkas pembatal: tools/backup/" . basename($f) . " (" . count($undo) . " perintah)\n";
 }

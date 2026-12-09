@@ -9,6 +9,9 @@
 /tools/notula/tmp/*
 !/tools/notula/tmp/.gitkeep
 
+# Berkas backup/pembatal skrip admin
+/tools/backup/
+
 # macOS
 .DS_Store
 **/.DS_Store
