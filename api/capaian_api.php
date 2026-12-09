@@ -159,6 +159,30 @@ switch ($act) {
 
         json_ok(['message' => 'Data IKU tersimpan']);
 
+    // ── POST: ubah Perjanjian Kinerja (dasar hitung) satu IKU ──
+    // Berlaku untuk semua periode: master IKU hanya satu baris per kode.
+    case 'save_master':
+        $b = body();
+        $kode = $b['kode'] ?? '';
+        $st = $db->prepare("SELECT jenis_satuan FROM ck_iku_master WHERE kode = ?");
+        $st->execute([$kode]);
+        if (!$st->fetchColumn()) json_err('IKU tidak ditemukan');
+
+        $num = function ($k) use ($b) {
+            $v = trim((string)($b[$k] ?? ''));
+            if ($v === '') return null;
+            if (!is_numeric($v) || (float)$v < 0) json_err("Nilai $k harus angka 0 atau lebih");
+            return $v;
+        };
+        $f = [];
+        foreach (['target','alokasi_tw1','alokasi_tw2','alokasi_tw3','alokasi_tw4','x_default','y_default'] as $k) $f[$k] = $num($k);
+        if ($f['target'] === null) json_err('Target tahunan wajib diisi');
+        foreach (['x_label','y_label'] as $k) $f[$k] = trim((string)($b[$k] ?? '')) ?: null;
+
+        $sets = implode(', ', array_map(fn($k) => "`$k` = :$k", array_keys($f)));
+        $db->prepare("UPDATE ck_iku_master SET $sets WHERE kode = :kode")->execute($f + [':kode' => $kode]);
+        json_ok(['message' => 'Perjanjian Kinerja tersimpan']);
+
     // ── POST: simpan data RO ──
     case 'save_ro':
         $body = body();
@@ -312,6 +336,48 @@ switch ($act) {
             'ada_kini'       => (bool)$kini,
             'ada_sblm'       => (bool)$kini,
         ]);
+
+    // ── POST: isi link bukti/TL semua IKU dari IKSS sekaligus ──
+    // Hanya mengisi yang masih kosong; isian yang sudah ada tidak ditimpa.
+    case 'ikss_isi_semua':
+        $periode_id = (int)(body()['periode_id'] ?? 0);
+        if (!$periode_id) json_err('periode_id required');
+        $stmt = $db->prepare("SELECT triwulan, tahun FROM ck_periode WHERE id = ?");
+        $stmt->execute([$periode_id]);
+        $per = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$per) json_err('Periode tidak ditemukan');
+        try {
+            $db->query("SELECT 1 FROM ck_iku_ikss LIMIT 1");
+            $db->query("SELECT 1 FROM ikss_links LIMIT 1");
+        } catch (PDOException $e) {
+            json_err('Tabel ck_iku_ikss / ikss_links belum tersedia.');
+        }
+        $pakai_tahun = true;
+        try { $db->query("SELECT tahun FROM ikss_links LIMIT 1"); } catch (PDOException $e) { $pakai_tahun = false; }
+
+        $q = $db->prepare("SELECT link_dokumen_sumber, link_tindak_lanjut FROM ikss_links
+                           WHERE ikss_id = ? AND triwulan = ?" . ($pakai_tahun ? " AND tahun = ?" : "") . "
+                           ORDER BY updated_at DESC LIMIT 1");
+        $map = $db->query("SELECT iku_kode, ikss_id FROM ck_iku_ikss")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $cek = $db->prepare("SELECT link_bukti, link_tl FROM ck_entry_iku WHERE periode_id = ? AND iku_kode = ?");
+        $ins = $db->prepare("INSERT INTO ck_entry_iku (periode_id, iku_kode, link_bukti, link_tl, updated_by) VALUES (?,?,?,?,?)");
+        $upd = $db->prepare("UPDATE ck_entry_iku SET link_bukti = ?, link_tl = ?, updated_by = ? WHERE periode_id = ? AND iku_kode = ?");
+
+        $terisi = 0; $tanpa_ikss = 0; $tanpa_link = 0;
+        foreach ($db->query("SELECT kode FROM ck_iku_master")->fetchAll(PDO::FETCH_COLUMN) as $kode) {
+            if (!isset($map[$kode])) { $tanpa_ikss++; continue; }
+            $q->execute(array_merge([$map[$kode], 'TW ' . $per['triwulan']], $pakai_tahun ? [(int)$per['tahun']] : []));
+            $l = $q->fetch(PDO::FETCH_ASSOC);
+            $b = trim($l['link_dokumen_sumber'] ?? ''); $t = trim($l['link_tindak_lanjut'] ?? '');
+            if ($b === '' && $t === '') { $tanpa_link++; continue; }
+            $cek->execute([$periode_id, $kode]);
+            $e = $cek->fetch(PDO::FETCH_ASSOC);
+            if (!$e) { $ins->execute([$periode_id, $kode, $b ?: null, $t ?: null, user_id()]); $terisi++; continue; }
+            $nb = trim((string)$e['link_bukti']) !== '' ? $e['link_bukti'] : ($b ?: null);
+            $nt = trim((string)$e['link_tl'])    !== '' ? $e['link_tl']    : ($t ?: null);
+            if ($nb !== $e['link_bukti'] || $nt !== $e['link_tl']) { $upd->execute([$nb, $nt, user_id(), $periode_id, $kode]); $terisi++; }
+        }
+        json_ok(['terisi' => $terisi, 'tanpa_ikss' => $tanpa_ikss, 'tanpa_link' => $tanpa_link]);
 
     // ── GET: daftar foto bukti semua RO pada satu periode ──
     // Dipakai halaman Entry supaya galeri tiap baris RO terisi dalam satu request.

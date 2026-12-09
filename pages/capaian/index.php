@@ -122,6 +122,11 @@ body{font-family:'Segoe UI',sans-serif;background:#f5f7fa;color:#2c3e50}
         &#x1F4D7; Export Kertas Kerja
     </button>
 
+    <button class="btn-export" id="btn-ikss-semua" onclick="isiLinkSemuaIKSS()"
+            title="Isi Link Bukti Dukung & TL semua IKU dari IKSS (yang sudah terisi tidak ditimpa)">
+        &#x1F517; Ambil Link Semua IKU dari IKSS
+    </button>
+
     <div class="progress-bar-wrap">
         <div class="progress-label">
             <span id="prog-text">Memuat...</span>
@@ -264,6 +269,25 @@ async function loadIKU() {
         html += '</tbody></table>';
     }
     document.getElementById('iku-container').innerHTML = html;
+}
+
+async function isiLinkSemuaIKSS() {
+    const btn = document.getElementById('btn-ikss-semua');
+    btn.disabled = true;
+    try {
+        const r = await fetch(`${API}?action=ikss_isi_semua`, {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({periode_id: getPeriodeId()})
+        }).then(r => r.json());
+        if (!r.success) throw new Error(r.message);
+        const sudah = 17 - r.terisi - r.tanpa_ikss - r.tanpa_link;
+        alert(`Selesai.\n\n- Baru terisi: ${r.terisi} IKU\n- Sudah terisi sebelumnya (dibiarkan): ${sudah} IKU\n- Belum ada link di IKSS untuk triwulan ini: ${r.tanpa_link} IKU\n- Belum dipetakan ke IKSS: ${r.tanpa_ikss} IKU`);
+        loadIKU();
+    } catch (e) {
+        alert('Gagal: ' + e.message);
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 function bukaEntry(kode) {

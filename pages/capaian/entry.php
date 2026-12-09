@@ -252,6 +252,38 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
 .foto-baris.uploading{opacity:.5}
 .btn-foto{background:var(--paper);border:1.5px dashed #cbd0d8;border-radius:var(--radius-sm);padding:.4rem .7rem;font-size:.76rem;color:var(--ink-soft);cursor:pointer;font-family:inherit;font-weight:600;transition:.15s}
 .btn-foto:hover{border-color:var(--brand);color:var(--brand-dark);background:var(--brand-tint)}
+
+/* ── Langkah bertahap ── */
+.stepper{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.6rem;margin-bottom:.8rem}
+.stepper .tab-nav-btn{display:flex;align-items:center;gap:.7rem;text-align:left;border-radius:var(--radius);padding:.7rem .9rem;white-space:normal}
+.step-no{flex:none;width:1.8rem;height:1.8rem;border-radius:50%;background:var(--bg);color:var(--ink-soft);display:grid;place-items:center;font-weight:700;font-size:.85rem}
+.tab-nav-btn.active .step-no{background:#fff;color:var(--brand-dark)}
+.step-txt{flex:1;line-height:1.25}
+.step-txt small{display:block;font-weight:500;font-size:.72rem;opacity:.8;margin-top:.15rem}
+.step-st{flex:none;font-size:1rem}
+.step-st.ok{color:var(--ok)} .step-st.part{color:var(--brand)} .tab-nav-btn.active .step-st{color:#fff}
+.step-prog{display:flex;align-items:center;gap:.8rem;margin-bottom:1.3rem;font-size:.8rem;color:var(--ink-soft)}
+.step-prog .bar{flex:1;height:8px;background:var(--line);border-radius:99px;overflow:hidden}
+.step-prog .bar div{height:100%;width:0;background:var(--ok);transition:width .3s}
+.panduan{background:var(--info-tint);border:1px solid var(--info-line);color:#2b4a86;border-radius:var(--radius-sm);padding:.75rem 1rem;font-size:.83rem;line-height:1.55;margin-bottom:1.2rem}
+.panduan b{color:#1d3f85}
+.step-nav{display:flex;justify-content:space-between;gap:1rem;margin-top:1.5rem;padding-top:1.1rem;border-top:1px solid var(--line)}
+.btn-lanjut{background:var(--brand);color:#fff;border:none;padding:.65rem 1.4rem;border-radius:99px;font-weight:700;font-size:.87rem;cursor:pointer;font-family:inherit}
+.btn-lanjut:hover{background:var(--brand-dark)}
+.btn-sebelum{background:var(--paper);color:var(--ink-soft);border:1px solid var(--line);padding:.65rem 1.4rem;border-radius:99px;font-weight:600;font-size:.87rem;cursor:pointer;font-family:inherit}
+
+/* ── Perjanjian Kinerja (dasar hitung) ── */
+.pk-box{margin-top:1rem;border:1px solid var(--brand-line);border-radius:var(--radius-sm);background:var(--paper)}
+.pk-box summary{cursor:pointer;padding:.65rem .95rem;font-weight:700;font-size:.84rem;color:var(--brand-dark);list-style:none}
+.pk-box summary::before{content:'▸ '} .pk-box[open] summary::before{content:'▾ '}
+.pk-body{padding:.3rem 1rem 1rem}
+.pk-warn{font-size:.76rem;color:#8a5a12;background:#fff7e6;border:1px solid #f3dcae;border-radius:6px;padding:.5rem .7rem;margin-bottom:.9rem;line-height:1.5}
+.pk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.7rem;margin-bottom:.8rem}
+.pk-body label{display:block;font-size:.74rem;font-weight:700;color:var(--ink-soft);margin-bottom:.25rem}
+.pk-body input,.pk-body textarea{width:100%;padding:.5rem .65rem;border:1px solid var(--line);border-radius:6px;font-size:.86rem;font-family:inherit}
+.pk-body textarea{min-height:56px;resize:vertical}
+.pk-body input:focus,.pk-body textarea:focus{outline:none;border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-tint)}
+@media(max-width:700px){.main{padding:1rem}.topbar{padding:.7rem 1rem}.tw-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
 <body>
@@ -277,6 +309,27 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
             <div class="target-item">Target Tahunan: <b><?= number_format((float)$master['target'], 2) ?> <?= htmlspecialchars($master['satuan']) ?></b></div>
             <div class="target-item">Alokasi TW <?= $tw ?>: <b><?= number_format($alokasi_tw, 2) ?> <?= htmlspecialchars($master['satuan']) ?></b></div>
         </div>
+        <details class="pk-box" id="pk-box">
+            <summary>Perjanjian Kinerja — dasar hitung (klik untuk lihat / ubah)</summary>
+            <div class="pk-body">
+                <div class="pk-warn">Perubahan di sini berlaku untuk <b>semua triwulan dan tahun</b> IKU ini. Ubah hanya jika Perjanjian Kinerja memang direvisi.</div>
+                <div class="pk-grid">
+                    <div><label>Target tahunan (<?= htmlspecialchars($master['satuan']) ?>)</label><input type="number" step="any" min="0" id="pk_target" value="<?= val($master,'target') ?>"></div>
+                    <?php foreach (['I','II','III','IV'] as $i => $t): ?>
+                    <div><label>Alokasi TW <?= $t ?></label><input type="number" step="any" min="0" id="pk_alokasi_tw<?= $i+1 ?>" value="<?= val($master,'alokasi_tw'.($i+1)) ?>"></div>
+                    <?php endforeach; ?>
+                </div>
+                <?php if ($master['jenis_satuan'] === '%'): ?>
+                <div class="pk-grid" style="grid-template-columns:1fr 1fr">
+                    <div><label>X — yang dihitung berkualitas</label><textarea id="pk_x_label"><?= val($master,'x_label') ?></textarea></div>
+                    <div><label>Y — seluruh yang dihasilkan</label><textarea id="pk_y_label"><?= val($master,'y_label') ?></textarea></div>
+                    <div><label>Nilai awal X (opsional)</label><input type="number" step="any" min="0" id="pk_x_default" value="<?= val($master,'x_default') ?>"></div>
+                    <div><label>Nilai awal Y (opsional)</label><input type="number" step="any" min="0" id="pk_y_default" value="<?= val($master,'y_default') ?>"></div>
+                </div>
+                <?php endif; ?>
+                <button type="button" class="btn-doksum" onclick="simpanPK()">💾 Simpan Perjanjian Kinerja</button>
+            </div>
+        </details>
         <div style="margin-top:1.1rem">
             <button type="button" class="btn-doksum" id="btn-doksum" onclick="generateDokumenSumberAktif()">
                 📄 <span id="doksum-label">Generate Dokumen Sumber TW <?= $tw ?></span>
@@ -285,15 +338,20 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
         </div>
     </div>
 
-    <!-- NAVIGASI TAB — supaya 4 bagian tidak menumpuk ke bawah sekaligus -->
-    <div class="tab-nav">
-        <button type="button" class="tab-nav-btn active" data-tab="1" onclick="gantiTabEntry(1)">📊 Capaian IKU</button>
-        <button type="button" class="tab-nav-btn" data-tab="2" onclick="gantiTabEntry(2)">📝 Analisis Capaian IKU</button>
-        <button type="button" class="tab-nav-btn" data-tab="3" onclick="gantiTabEntry(3)">📋 Capaian RO</button>
+    <!-- LANGKAH-LANGKAH PENGISIAN -->
+    <div class="tab-nav stepper">
+        <button type="button" class="tab-nav-btn active" data-tab="1" onclick="gantiTabEntry(1)">
+            <span class="step-no">1</span><span class="step-txt">Isi Angka Capaian<small>Hasil triwulan ini</small></span><span class="step-st" id="st-1">○</span></button>
+        <button type="button" class="tab-nav-btn" data-tab="2" onclick="gantiTabEntry(2)">
+            <span class="step-no">2</span><span class="step-txt">Tulis Analisis<small>Kendala, solusi, rencana</small></span><span class="step-st" id="st-2">○</span></button>
+        <button type="button" class="tab-nav-btn" data-tab="3" onclick="gantiTabEntry(3)">
+            <span class="step-no">3</span><span class="step-txt">Laporkan Kegiatan<small>Rincian output &amp; foto bukti</small></span><span class="step-st" id="st-3">○</span></button>
         <?php if ($periode_sblm): ?>
-        <button type="button" class="tab-nav-btn" data-tab="4" onclick="gantiTabEntry(4)">🔁 Tindak Lanjut TW Sebelumnya</button>
+        <button type="button" class="tab-nav-btn" data-tab="4" onclick="gantiTabEntry(4)">
+            <span class="step-no">4</span><span class="step-txt">Tindak Lanjut TW Lalu<small>Sudah dikerjakan sampai mana</small></span><span class="step-st" id="st-4">○</span></button>
         <?php endif; ?>
     </div>
+    <div class="step-prog"><div class="bar"><div id="step-bar"></div></div><span id="step-txt">0 dari 4 langkah terisi</span></div>
 
     <!-- BAGIAN 1: DATA CAPAIAN -->
     <div class="section tab-panel active" id="tab-panel-1">
@@ -422,6 +480,8 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
                 <label>Link Bukti Dukung Kinerja</label>
                 <input type="url" id="link_bukti" value="<?= val($entry, 'link_bukti') ?>"
                     placeholder="https://..." oninput="markDirty()">
+                <a href="#" class="btn-ikss" style="display:inline-block;margin-top:.4rem;text-decoration:none"
+                   onclick="return bukaTautan('link_bukti')">&#x1F517; Buka tautan</a>
                 <div class="ikss-hint" id="hint-bukti"></div>
                 <span class="ikss-info" id="ikss-info">
                 Pastikan foto dalam dokumen sumber memiliki timestamp, ya, Guys!
@@ -432,6 +492,8 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
                 <label>Link Bukti Dukung TL Sebelumnya</label>
                 <input type="url" id="link_tl" value="<?= val($entry, 'link_tl') ?>"
                     placeholder="https://..." oninput="markDirty()">
+                <a href="#" class="btn-ikss" style="display:inline-block;margin-top:.4rem;text-decoration:none"
+                   onclick="return bukaTautan('link_tl')">&#x1F517; Buka tautan</a>
                 <div class="ikss-hint" id="hint-tl"></div>
             </div>
         </div>
@@ -835,6 +897,13 @@ function tandai(idHint, teks, kosong) {
     if (!el) return;
     el.textContent = teks;
     el.classList.toggle('kosong', !!kosong);
+}
+
+function bukaTautan(id) {
+    const u = document.getElementById(id).value.trim();
+    if (!/^https?:\/\//i.test(u)) { showToast('Tautan kosong atau tidak valid', false); return false; }
+    window.open(u, '_blank', 'noopener');
+    return false;
 }
 
 async function ambilDariIKSS() {
@@ -1272,6 +1341,68 @@ document.addEventListener('DOMContentLoaded', () => {
         }).catch(() => { /* diamkan — tombol manual tetap ada */ });
     }
 });
+// ── Langkah bertahap: panduan, tombol lanjut, status isian ──
+const PANDUAN = {
+    1: 'Isi <b>angka hasil kerja</b> triwulan ini. Kolom bertanda "aktif" adalah triwulan yang sedang dilaporkan. Capaian dihitung otomatis, tidak perlu dihitung sendiri.',
+    2: 'Ceritakan <b>apa yang menghambat</b>, <b>apa yang sudah dilakukan</b>, dan <b>apa rencana berikutnya</b>. Tulis satu poin per baris. Tombol "Ambil dari IKSS" mengisi tautan bukti otomatis.',
+    3: 'Untuk setiap rincian output (RO), isi <b>volume, progres, dan ceritanya</b>, lalu unggah foto bukti. Uraian kegiatan di bawah tiap RO bersifat opsional.',
+    4: 'Bagian ini <b>riwayat triwulan lalu</b> (hanya dibaca). Isi seberapa jauh rencana tindak lanjut sudah dikerjakan, dan tambahkan foto buktinya.'
+};
+const TW_IDX = <?= (int)$tw_idx ?>;
+
+function adaIsi(id) { return (document.getElementById(id)?.value ?? '').trim() !== ''; }
+function statusLangkah() {
+    const tingkat = a => a.every(Boolean) ? 'ok' : (a.some(Boolean) ? 'part' : '');
+    const s = {};
+    s[1] = JENIS_SAT === '%' ? tingkat([adaIsi('x_tw'+TW_IDX), adaIsi('y_tw'+TW_IDX)]) : tingkat([adaIsi('realisasi_tw'+TW_IDX)]);
+    s[2] = tingkat(['kendala','solusi','rtl'].map(adaIsi));
+    const rows = [...document.querySelectorAll('.ro-table:not(.ro-table-sblm) tbody tr[data-ro-id]')];
+    s[3] = rows.length ? tingkat(rows.map(r => (r.querySelector('.ro-narasi')?.value || '').trim() !== '')) : 'ok';
+    s[4] = document.getElementById('progres_tl') ? tingkat([adaIsi('progres_tl')]) : null;
+    return s;
+}
+function perbaruiLangkah() {
+    const s = statusLangkah();
+    let total = 0, ok = 0;
+    for (const n of [1,2,3,4]) {
+        const el = document.getElementById('st-' + n);
+        if (!el || s[n] === null) continue;
+        total++; if (s[n] === 'ok') ok++;
+        el.textContent = s[n] === 'ok' ? '✓' : (s[n] === 'part' ? '◐' : '○');
+        el.className = 'step-st ' + s[n];
+    }
+    document.getElementById('step-bar').style.width = (total ? ok / total * 100 : 0) + '%';
+    document.getElementById('step-txt').textContent = `${ok} dari ${total} langkah terisi`;
+}
+function pasangLangkah() {
+    const panels = [...document.querySelectorAll('.tab-panel')];
+    panels.forEach((p, i) => {
+        const n = i + 1;
+        p.querySelector('.section-title')?.insertAdjacentHTML('afterend', `<div class="panduan">💡 ${PANDUAN[n] || ''}</div>`);
+        p.insertAdjacentHTML('beforeend', `<div class="step-nav">
+            ${n > 1 ? `<button type="button" class="btn-sebelum" onclick="gantiTabEntry(${n-1})">← Sebelumnya</button>` : '<span></span>'}
+            ${n < panels.length ? `<button type="button" class="btn-lanjut" onclick="gantiTabEntry(${n+1})">Lanjut: langkah ${n+1} →</button>` : '<span style="font-size:.8rem;color:var(--ink-faint)">Selesai? Klik <b>Simpan Data</b> di bawah.</span>'}
+        </div>`);
+    });
+    ['input','change'].forEach(ev => document.addEventListener(ev, perbaruiLangkah));
+    perbaruiLangkah();
+}
+document.addEventListener('DOMContentLoaded', pasangLangkah);
+
+async function simpanPK() {
+    const body = {kode: IKU_KODE};
+    document.querySelectorAll('#pk-box [id^="pk_"]').forEach(el => body[el.id.slice(3)] = el.value);
+    try {
+        const r = await fetch(`${API}?action=save_master`, {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+        }).then(r => r.json());
+        if (!r.success) throw new Error(r.message);
+        showToast('Perjanjian Kinerja tersimpan' + (isDirty ? ' — simpan data lain lalu muat ulang halaman' : ''), true);
+        if (!isDirty) setTimeout(() => location.reload(), 900);
+    } catch (e) {
+        showToast('Gagal: ' + e.message, false);
+    }
+}
 </script>
 </body>
 </html>
