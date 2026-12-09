@@ -36,8 +36,14 @@ function toggleSubmenu(element) {
             document.querySelectorAll('.sub-submenu-item').forEach(i => i.classList.remove('active'));
             document.querySelectorAll('.submenu-item:not(.has-sub)').forEach(i => i.classList.remove('active'));
             document.querySelectorAll('.menu-item.menu-sub .menu-link').forEach(l => l.classList.remove('active'));
+            document.querySelectorAll('.menu-item:not(.menu-sub) > .menu-link:not(.has-dropdown)').forEach(l => l.classList.remove('active'));
 
-            if (event && event.currentTarget) event.currentTarget.classList.add('active');
+            const el = (event && event.currentTarget) || document.querySelector(`[onclick="showPage('${pageId}')"]`);
+            if (el) {
+                el.classList.add('active');
+                document.title = el.textContent.trim().replace(/\s+/g, ' ') + ' — SOKAB';
+            }
+            history.replaceState(null, '', '?page=' + pageId);
             window.scrollTo({ top: 0, behavior: 'smooth' });
 
             // Load konten dinamis
@@ -66,6 +72,12 @@ function toggleSubmenu(element) {
             } catch (e) { /* diamkan */ }
         });
 
+        // Buka halaman sesuai ?page= saat dimuat/refresh
+        document.addEventListener('DOMContentLoaded', () => {
+            const id = new URLSearchParams(location.search).get('page');
+            if (id && document.getElementById('page-' + id)) showPage(id);
+        });
+
         function showHome() {
             document.querySelectorAll('.content-page').forEach(p => p.classList.remove('active'));
             document.getElementById('page-home').classList.add('active');
@@ -75,6 +87,7 @@ function toggleSubmenu(element) {
             document.querySelectorAll('.menu-link').forEach(l => l.classList.remove('active'));
 
             document.querySelector('.menu-item:first-child .menu-link').classList.add('active');
+            history.replaceState(null, '', location.pathname);
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
 
