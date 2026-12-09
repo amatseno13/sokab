@@ -136,6 +136,8 @@ switch ($act) {
             'batas_waktu'   => $body['batas_waktu'] ?? null,
             'link_bukti'    => $body['link_bukti']  ?? null,
             'link_tl'       => $body['link_tl']     ?? null,
+            'daftar_x'      => $body['daftar_x']    ?? null,
+            'daftar_y'      => $body['daftar_y']    ?? null,
             'updated_by'    => $uid,
         ];
 
@@ -182,6 +184,78 @@ switch ($act) {
         $sets = implode(', ', array_map(fn($k) => "`$k` = :$k", array_keys($f)));
         $db->prepare("UPDATE ck_iku_master SET $sets WHERE kode = :kode")->execute($f + [':kode' => $kode]);
         json_ok(['message' => 'Perjanjian Kinerja tersimpan']);
+
+    // ── GET: target PK per tahun (semua IKU × 4 TW) ──
+    case 'pk_list':
+        $tahun = (int)($_GET['tahun'] ?? 0);
+        if (!$tahun) json_err('tahun required');
+        $iku = $db->query("SELECT kode, nama, jenis_satuan, satuan, x_label, y_label FROM ck_iku_master ORDER BY row_order")->fetchAll(PDO::FETCH_ASSOC);
+        $st = $db->prepare("SELECT iku_kode, triwulan, x, y, nilai, daftar_x, daftar_y FROM ck_pk_target WHERE tahun = ?");
+        $st->execute([$tahun]);
+        $pk = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $pk[$r['iku_kode']][$r['triwulan']] = $r;
+        json_ok(['iku' => $iku, 'pk' => $pk]);
+
+    // ── POST: simpan target PK satu IKU (4 triwulan) ──
+    case 'pk_save':
+        $b = body();
+        $tahun = (int)($b['tahun'] ?? 0);
+        $kode  = $b['kode'] ?? '';
+        if (!$tahun || !$kode) json_err('tahun + kode required');
+        $st = $db->prepare("SELECT 1 FROM ck_iku_master WHERE kode = ?");
+        $st->execute([$kode]);
+        if (!$st->fetchColumn()) json_err('IKU tidak ditemukan');
+        $num = function ($v) {
+            $v = trim((string)$v);
+            if ($v === '') return null;
+            if (!is_numeric($v) || (float)$v < 0) json_err('Angka target harus 0 atau lebih');
+            return $v;
+        };
+        $up = $db->prepare("INSERT INTO ck_pk_target (tahun, iku_kode, triwulan, x, y, nilai, daftar_x, daftar_y)
+                            VALUES (?,?,?,?,?,?,?,?)
+                            ON DUPLICATE KEY UPDATE x=VALUES(x), y=VALUES(y), nilai=VALUES(nilai), daftar_x=VALUES(daftar_x), daftar_y=VALUES(daftar_y)");
+        foreach (['I','II','III','IV'] as $tw) {
+            $d = $b['tw'][$tw] ?? [];
+            $up->execute([$tahun, $kode, $tw, $num($d['x'] ?? ''), $num($d['y'] ?? ''), $num($d['nilai'] ?? ''),
+                          trim((string)($d['daftar_x'] ?? '')) ?: null, trim((string)($d['daftar_y'] ?? '')) ?: null]);
+        }
+        json_ok(['message' => 'Target PK tersimpan']);
+
+    // ── POST: isi entry periode ini dari target PK, semua IKU (hanya yang masih kosong) ──
+    case 'pk_isi_semua':
+        $periode_id = (int)(body()['periode_id'] ?? 0);
+        $st = $db->prepare("SELECT triwulan, tahun FROM ck_periode WHERE id = ?");
+        $st->execute([$periode_id]);
+        $per = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$per) json_err('Periode tidak ditemukan');
+        $n = array_search($per['triwulan'], ['I','II','III','IV'], true) + 1;
+
+        $ambil = $db->prepare("SELECT iku_kode, x, y, nilai, daftar_x, daftar_y FROM ck_pk_target WHERE tahun = ? AND triwulan = ?");
+        $ambil->execute([(int)$per['tahun'], $per['triwulan']]);
+        $jenis = $db->query("SELECT kode, jenis_satuan FROM ck_iku_master")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $cek = $db->prepare("SELECT x_tw$n AS x, y_tw$n AS y, realisasi_tw$n AS r, daftar_x, daftar_y FROM ck_entry_iku WHERE periode_id = ? AND iku_kode = ?");
+        $ins = $db->prepare("INSERT INTO ck_entry_iku (periode_id, iku_kode, x_tw$n, y_tw$n, realisasi_tw$n, daftar_x, daftar_y, updated_by) VALUES (?,?,?,?,?,?,?,?)");
+        $upd = $db->prepare("UPDATE ck_entry_iku SET x_tw$n=?, y_tw$n=?, realisasi_tw$n=?, daftar_x=?, daftar_y=?, updated_by=? WHERE periode_id=? AND iku_kode=?");
+
+        $terisi = 0; $tanpa = 0;
+        foreach ($ambil->fetchAll(PDO::FETCH_ASSOC) as $k) {
+            $kode = $k['iku_kode'];
+            $pct  = ($jenis[$kode] ?? '') === '%';
+            $x = $pct ? $k['x'] : null; $y = $pct ? $k['y'] : null; $r = $pct ? null : $k['nilai'];
+            if ($x === null && $y === null && $r === null) { $tanpa++; continue; }
+            $dx = $pct ? $k['daftar_x'] : null; $dy = $pct ? $k['daftar_y'] : null;
+            $cek->execute([$periode_id, $kode]);
+            $e = $cek->fetch(PDO::FETCH_ASSOC);
+            if (!$e) { $ins->execute([$periode_id, $kode, $x, $y, $r, $dx, $dy, user_id()]); $terisi++; continue; }
+            $pakai = fn($lama, $baru) => ($lama === null || trim((string)$lama) === '') ? $baru : $lama;
+            $nx = $pakai($e['x'], $x); $ny = $pakai($e['y'], $y); $nr = $pakai($e['r'], $r);
+            $ndx = $pakai($e['daftar_x'], $dx); $ndy = $pakai($e['daftar_y'], $dy);
+            if ([$nx, $ny, $nr, $ndx, $ndy] != [$e['x'], $e['y'], $e['r'], $e['daftar_x'], $e['daftar_y']]) {
+                $upd->execute([$nx, $ny, $nr, $ndx, $ndy, user_id(), $periode_id, $kode]);
+                $terisi++;
+            }
+        }
+        json_ok(['terisi' => $terisi, 'tanpa_target' => $tanpa]);
 
     // ── POST: simpan data RO ──
     case 'save_ro':

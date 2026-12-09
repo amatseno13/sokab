@@ -118,6 +118,7 @@ function toggleSubmenu(element) {
             if (pageId === 'lakin-draft')  loadLakinContent('draft');
             if (pageId === 'lakin-final')  loadLakinContent('final');
             if (pageId === 'capaian-kinerja') loadCapaianKinerja();
+            if (pageId === 'pk-target') loadPkTarget();
             // User management page
             if (pageId === 'kelola-user' && isAdmin) loadUsers();
         }

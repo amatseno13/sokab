@@ -127,6 +127,11 @@ body{font-family:'Segoe UI',sans-serif;background:#f5f7fa;color:#2c3e50}
         &#x1F517; Ambil Link Semua IKU dari IKSS
     </button>
 
+    <button class="btn-export" id="btn-pk-semua" onclick="isiDariPK()"
+            title="Isi X/Y, nilai, dan daftar semua IKU dari Target PK Triwulanan (yang sudah terisi tidak ditimpa)">
+        &#x1F3AF; Isi Semua dari Target PK
+    </button>
+
     <div class="progress-bar-wrap">
         <div class="progress-label">
             <span id="prog-text">Memuat...</span>
@@ -282,6 +287,24 @@ async function isiLinkSemuaIKSS() {
         if (!r.success) throw new Error(r.message);
         const sudah = 17 - r.terisi - r.tanpa_ikss - r.tanpa_link;
         alert(`Selesai.\n\n- Baru terisi: ${r.terisi} IKU\n- Sudah terisi sebelumnya (dibiarkan): ${sudah} IKU\n- Belum ada link di IKSS untuk triwulan ini: ${r.tanpa_link} IKU\n- Belum dipetakan ke IKSS: ${r.tanpa_ikss} IKU`);
+        loadIKU();
+    } catch (e) {
+        alert('Gagal: ' + e.message);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function isiDariPK() {
+    const btn = document.getElementById('btn-pk-semua');
+    btn.disabled = true;
+    try {
+        const r = await fetch(`${API}?action=pk_isi_semua`, {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({periode_id: getPeriodeId()})
+        }).then(r => r.json());
+        if (!r.success) throw new Error(r.message);
+        alert(`Selesai.\n\n- IKU terisi dari Target PK: ${r.terisi}\n- IKU tanpa target PK di triwulan ini: ${r.tanpa_target}\n\nIsian yang sudah ada tidak ditimpa.`);
         loadIKU();
     } catch (e) {
         alert('Gagal: ' + e.message);

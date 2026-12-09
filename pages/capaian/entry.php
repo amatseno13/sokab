@@ -37,6 +37,23 @@ $stmt = $db->prepare("SELECT * FROM ck_entry_iku WHERE periode_id = ? AND iku_ko
 $stmt->execute([$periode_id, $kode]);
 $entry = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
+// Isian awal dari Target PK Triwulanan (Perencanaan): hanya mengisi yang masih kosong, belum tersimpan sampai klik Simpan.
+$dari_pk = false;
+try {
+    $stmt = $db->prepare("SELECT * FROM ck_pk_target WHERE tahun = ? AND iku_kode = ? AND triwulan = ?");
+    $stmt->execute([(int)$periode['tahun'], $kode, $periode['triwulan']]);
+    if ($pk = $stmt->fetch(PDO::FETCH_ASSOC)) {
+        $n = array_search($periode['triwulan'], ['I','II','III','IV'], true) + 1;
+        $kosong = fn($k) => !isset($entry[$k]) || trim((string)$entry[$k]) === '';
+        $isi = $master['jenis_satuan'] === '%'
+            ? ["x_tw$n" => $pk['x'], "y_tw$n" => $pk['y'], 'daftar_x' => $pk['daftar_x'], 'daftar_y' => $pk['daftar_y']]
+            : ["realisasi_tw$n" => $pk['nilai']];
+        foreach ($isi as $k => $val) {
+            if ($val !== null && trim((string)$val) !== '' && $kosong($k)) { $entry[$k] = $val; $dari_pk = true; }
+        }
+    }
+} catch (PDOException $e) { /* sql/ck_pk_target.sql belum dijalankan */ }
+
 // Load RO master + entry
 $stmt = $db->prepare("
     SELECT rm.*, re.vol_ro, re.progres, re.narasi
@@ -402,6 +419,18 @@ body{font-family:'Inter','Segoe UI',system-ui,sans-serif;background:var(--bg);co
             <?php endforeach; ?>
         </div>
 
+        <div class="form-row" style="margin-top:1rem">
+            <div class="form-group">
+                <label>Daftar yang dihitung (n / X) — TW <?= $tw ?></label>
+                <textarea id="daftar_x" rows="4" placeholder="Satu baris satu judul publikasi/laporan. Contoh:&#10;Publikasi Statistik Ketenagakerjaan Kota Bima 2025" oninput="markDirty()"><?= val($entry, 'daftar_x') ?></textarea>
+            </div>
+            <div class="form-group">
+                <label>Daftar seluruhnya (N / Y) — TW <?= $tw ?></label>
+                <textarea id="daftar_y" rows="4" placeholder="Satu baris satu judul publikasi/laporan" oninput="markDirty()"><?= val($entry, 'daftar_y') ?></textarea>
+            </div>
+        </div>
+        <div class="input-note">Daftar ini tampil di notula pada bagian "Dasar Hitung dan Basis Data Realisasi IKU", bersama rumus y = n/N × 100% yang dihitung otomatis dari angka X dan Y triwulan ini.</div>
+
         <?php else: ?>
         <!-- Input realisasi langsung -->
         <div style="font-size:.82rem;color:#888;margin-bottom:.75rem">
@@ -751,6 +780,8 @@ async function simpanSemua() {
             batas_waktu:document.getElementById('batas_waktu')?.value || null,
             link_bukti: document.getElementById('link_bukti')?.value  || null,
             link_tl:    document.getElementById('link_tl')?.value     || null,
+            daftar_x:   document.getElementById('daftar_x')?.value    || null,
+            daftar_y:   document.getElementById('daftar_y')?.value    || null,
         };
 
         if (JENIS_SAT === '%') {
@@ -1311,6 +1342,7 @@ async function hapusFoto(fotoId, roId, periodeId) {
 
 // Init capaian display
 document.addEventListener('DOMContentLoaded', () => {
+    <?php if ($dari_pk): ?>markDirty(); showToast('Terisi otomatis dari Target PK — periksa lalu klik Simpan Data', true, 6000);<?php endif; ?>
     for (let i = 1; i <= 4; i++) hitungCapaian(i);
     muatSemuaFoto();
     siapFotoSolusi = true;

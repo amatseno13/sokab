@@ -1,8 +1,11 @@
 /* SOKAB — dokumen (Drive/tautan): daftar, filter, unggah, hapus.
    Termasuk pemuat iframe halaman Entry Capaian Kinerja. */
 
-function loadCapaianKinerja() {
-            var container = document.getElementById('content-capaian-kinerja');
+function loadCapaianKinerja() { muatIframeHalaman('content-capaian-kinerja', 'pages/capaian/index.php'); }
+function loadPkTarget() { muatIframeHalaman('content-pk-target', 'pages/capaian/pk_target.php'); }
+
+function muatIframeHalaman(idContainer, src) {
+            var container = document.getElementById(idContainer);
             if (container.querySelector('iframe')) return;   // sudah dimuat
 
             // Kosongkan container SEBELUM iframe dipasang. Jangan pernah memanggil
@@ -16,7 +19,7 @@ function loadCapaianKinerja() {
             container.appendChild(loading);
 
             var iframe = document.createElement('iframe');
-            iframe.src = 'pages/capaian/index.php';
+            iframe.src = src;
             iframe.setAttribute('scrolling', 'no');
             iframe.style.cssText = 'width:100%;height:400px;border:none;display:none;overflow:hidden;';
             if (window.pasangAutoTinggi) window.pasangAutoTinggi(iframe, 400);
@@ -25,7 +28,7 @@ function loadCapaianKinerja() {
                 iframe.style.display = 'block';
             };
             iframe.onerror = function() {
-                loading.textContent = 'Gagal memuat halaman Capaian Kinerja';
+                loading.textContent = 'Gagal memuat halaman';
             };
             container.appendChild(iframe);
         }

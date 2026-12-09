@@ -423,6 +423,79 @@ function dxTambahDokumentasi(DOMDocument $doc, ZipArchive $zip, array $dokumenta
 // ============================================================
 // PEMERIKSAAN TEMPLATE
 // ============================================================
+const M_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+
+/** Teks run sebelum/sesudah rumus (m:oMath) dalam satu paragraf; run lain dikosongkan. */
+function dxTeksSekitarMath(DOMElement $p, string $sebelum, string $sesudah): void {
+    $setelah = false; $sudah = [false, false];
+    foreach (iterator_to_array($p->childNodes) as $n) {
+        if (!($n instanceof DOMElement)) continue;
+        if ($n->localName === 'oMath' && $n->namespaceURI === M_NS) { $setelah = true; continue; }
+        if ($n->localName !== 'r' || $n->namespaceURI !== W_NS) continue;
+        $ts = $n->getElementsByTagNameNS(W_NS, 't');
+        if (!$ts->length) continue;
+        $i = (int)$setelah;
+        foreach (iterator_to_array($ts) as $t) $t->nodeValue = '';
+        $ts->item(0)->nodeValue = $sudah[$i] ? '' : ($i ? $sesudah : $sebelum);
+        $ts->item(0)->setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+        $sudah[$i] = true;
+    }
+}
+
+/**
+ * Isi "Dasar Hitung dan Basis Data Realisasi IKU": y = n/N × 100%, nilai n dan N, serta daftarnya.
+ * Template memuat contoh tetap (paragraf rumus, "dimana n = ...", "dan ... N = ...", butir daftar);
+ * di sini semuanya diganti dengan X/Y periode ini. Dilewati bila IKU bukan X/Y atau X/Y belum diisi.
+ */
+function dxIsiDasarHitung(DOMDocument $doc, DOMElement $akar, array $iku): bool {
+    $x = (string)($iku['x_val'] ?? ''); $y = (string)($iku['y_val'] ?? '');
+    if ($x === '' || $y === '') return false;
+
+    $dim = $dan = null;
+    foreach ($akar->getElementsByTagNameNS(W_NS, 'p') as $p) {
+        $t = ltrim(dxTeks($p));
+        if (!$dim && strpos($t, 'dimana') === 0) $dim = $p;
+        elseif ($dim && strpos($t, 'dan') === 0) { $dan = $p; break; }
+    }
+    if (!$dim || !$dan) return false;
+
+    // paragraf rumus = saudara sebelum "dimana" yang memuat pecahan
+    $eq = null;
+    for ($s = $dim->previousSibling, $i = 0; $s && $i < 4; $s = $s->previousSibling, $i++) {
+        if ($s instanceof DOMElement && $s->getElementsByTagNameNS(M_NS, 'f')->length) { $eq = $s; break; }
+    }
+    if (!$eq) return false;
+
+    $hasil = ((float)$y > 0) ? (float)$x / (float)$y * 100 : ((float)$x == 0.0 ? 0.0 : null);
+    $hasilTeks = $hasil === null ? '-' : rtrim(rtrim(number_format($hasil, 2, '.', ''), '0'), '.') . '%';
+    foreach (['num' => $x, 'den' => $y] as $bagian => $nilai) {
+        $e = $eq->getElementsByTagNameNS(M_NS, $bagian)->item(0);
+        if ($e && ($t = $e->getElementsByTagNameNS(M_NS, 't')->item(0))) $t->nodeValue = $nilai;
+    }
+    foreach ($eq->getElementsByTagNameNS(M_NS, 't') as $t) {
+        if (strpos($t->nodeValue, '100%') !== false) $t->nodeValue = '100%=' . ($hasil === null ? '-' : $hasilTeks);
+    }
+
+    // butir daftar lama (setelah paragraf "dan ...") dibuang
+    for ($s = $dan->nextSibling; $s instanceof DOMElement && $s->localName === 'p' && trim(dxTeks($s)) !== ''
+         && strpos(dxTeks($s), 'Tautan') !== 0; $s = $b) { $b = $s->nextSibling; $s->parentNode->removeChild($s); }
+
+    $daftar = function (string $teks): array {
+        return array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $teks)), 'strlen'));
+    };
+    foreach ([[$dim, 'dimana ', $x, (string)($iku['daftar_x'] ?? '')], [$dan, 'dan ', $y, (string)($iku['daftar_y'] ?? '')]] as [$p, $awal, $nilai, $teks]) {
+        $item = $daftar($teks);
+        dxTeksSekitarMath($p, $awal, ' = ' . $nilai . ($item ? ', yaitu sebagai berikut.' : ''));
+        $acuan = $p;
+        foreach ($item as $no => $judul) {
+            $baru = dxParaNilai($doc, ($no + 1) . '. ' . dxBersihkan($judul));
+            dxSisipSetelah($acuan, $baru);
+            $acuan = $baru;
+        }
+    }
+    return true;
+}
+
 function dxPeriksaTemplate(DOMDocument $doc): ?string {
     $awal = '';
     $n = 0;
@@ -603,6 +676,8 @@ function isiNotulaDocx(array $data, string $template, string $output): array {
         $terisi++;
 
         $nilai = function ($k) use ($iku) { return (string)($iku[$k] ?? ''); };
+
+        dxIsiDasarHitung($doc, $target, $iku);
 
         foreach (dxAnak($target, 'tr') as $tr) {
             $sel = dxSel($tr);

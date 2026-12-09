@@ -29,6 +29,7 @@ return [
         'home',
         'renstra',
         'perjanjian-kinerja',
+        'pk-target',
         'monitoring-kinerja',
         'monitoring-renstra',
         'notula-kinerja',

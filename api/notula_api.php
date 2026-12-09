@@ -591,7 +591,7 @@ case 'generate_db':
         SELECT m.*, e.x_tw{$tw_idx} AS x_val, e.y_tw{$tw_idx} AS y_val,
                e.realisasi_tw{$tw_idx} AS real_val,
                e.kendala, e.solusi, e.rtl, e.pic, e.batas_waktu,
-               e.link_bukti, e.link_tl
+               e.link_bukti, e.link_tl, e.daftar_x, e.daftar_y
         FROM ck_iku_master m
         LEFT JOIN ck_entry_iku e ON e.iku_kode = m.kode AND e.periode_id = :pid
         WHERE m.jenis_iku = 'IKU'
@@ -689,6 +689,11 @@ case 'generate_db':
             'batas'        => $batas,
             'link_bukti'   => (string)$r['link_bukti'],
             'link_tl_sblm' => (string)$r['link_tl'],
+            // Dasar hitung (y = n/N × 100%) — hanya IKU persen berbasis X/Y
+            'x_val'        => ($r['jenis_satuan'] === '%' && (int)$r['has_xy'] === 1) ? $fmt($r['x_val']) : '',
+            'y_val'        => ($r['jenis_satuan'] === '%' && (int)$r['has_xy'] === 1) ? $fmt($r['y_val']) : '',
+            'daftar_x'     => (string)$r['daftar_x'],
+            'daftar_y'     => (string)$r['daftar_y'],
             'ro_narasi'    => isset($ro_map[$r['kode']]) ? implode("\n", $ro_map[$r['kode']]) : '',   // satu RO/kegiatan = satu paragraf
             'ada_uraian'   => isset($ada_uraian[$r['kode']]),
         ];
